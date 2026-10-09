@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import os
 from utils.processando_notas import processar_arquivo
 
 st.set_page_config(layout="wide")
@@ -20,12 +21,19 @@ def show_instructions():
             st.session_state['nome'] = nome
             st.success(f"Olá, {nome}! Agora você pode fazer o upload do arquivo para acessar as análises.")
 
+@st.dialog("Status do upload", icon='✅', width='small')
+def sucess():
+    st.success("🎉 Arquivo carregado com sucesso! As análises já estão disponíveis nas suas respectivas páginas.")
+    if st.button("OK"):
+        st.session_state['upload_concluido'] = True
+        st.rerun()
+
 # Abre o dialog apenas se o nome ainda não foi preenchido
 if 'nome' not in st.session_state:
     show_instructions()
 else:
     arquivo = st.file_uploader("Faça o upload do arquivo Excel", type=["xlsx"])
-
+    
     if arquivo is not None:
         with st.spinner("Processando..."):
             arquivo_df = pd.read_excel(arquivo)
@@ -35,5 +43,4 @@ else:
             )
             st.session_state['notas'] = notas
             st.session_state['info_turma'] = info_turma
-        st.success("🎉 Arquivo carregado com sucesso! As análises já estão disponíveis nas suas respectivas páginas.")
-        st.rerun()
+        sucess()

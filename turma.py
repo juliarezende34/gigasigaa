@@ -105,20 +105,30 @@ def grafico_notas_por_aluno_uma_disciplina(notas, disciplina):
     st.markdown(f"**Média por aluno na disciplina {disciplina}:**")
     st.plotly_chart(fig, use_container_width=True, height=400)
 
-def heatmap(df):
-    pivot = df.pivot(index="Disciplina", columns="Nome do Aluno", values="Nota")
+@st.cache_data
+def criar_figura_heatmap(df):
+    pivot = df.pivot(index="Nome do Aluno", columns="Disciplina", values="Nota")
 
-    # Criar o heatmap
-    plt.figure(figsize=(24,12))
+    # Criar a figura explicitamente para poder retorná-la
+    fig, ax = plt.subplots(figsize=(24, 12))
+
     sns.heatmap(
         pivot,
         cmap="RdYlGn",  # vermelho → amarelo → verde
-        annot=True,     # mostra os valores
-        fmt=".1f",      # formato das notas
-        cbar_kws={'label': 'Nota'}
+        annot=True,  # mostra os valores
+        fmt=".1f",  # formato das notas
+        cbar_kws={"label": "Nota"},
+        ax=ax,  # plota o heatmap dentro do eixo correto
     )
 
-    st.pyplot(plt)
+    return fig  # Retorna o objeto do gráfico criado
+
+def heatmap(df):
+    # Busca o gráfico do cache (rápido) ou cria se o df mudou
+    fig = criar_figura_heatmap(df)
+
+    # Exibe o gráfico na tela
+    st.pyplot(fig)
 
 if 'notas' in st.session_state and 'info_turma' in st.session_state:
     notas = st.session_state.get('notas')
@@ -152,6 +162,8 @@ if 'notas' in st.session_state and 'info_turma' in st.session_state:
     a.metric("Número de alunos", notas['Matricula'].nunique(), border=True)
     b.metric("Média geral da turma", round(notas['Nota'].mean(),1), border=True)
 
+    st.markdown("[Clique aqui](#tabela-assistencia) para adicionar os dados de assitência estudantil.")
+
     if disciplina_selecionada:
         media_disciplina = round(notas[notas['Disciplina'] == disciplina_selecionada]['Nota'].mean(),1)
         c.metric(f"Média da turma em {disciplina_selecionada}", media_disciplina, border=True)
@@ -172,12 +184,44 @@ if 'notas' in st.session_state and 'info_turma' in st.session_state:
     heatmap(notas)
 
     st.divider()
+    notas_aux = notas[['Matricula', 'Nome do Aluno','Disciplina', 'Nota']]
     if disciplina_selecionada:
         st.markdown(f"**Dados da turma - Disciplina filtrada: {disciplina_selecionada}**")
-        st.dataframe(notas[notas['Disciplina'] == disciplina_selecionada], use_container_width=True)
+        st.dataframe(notas_aux[notas_aux['Disciplina'] == disciplina_selecionada], use_container_width=True)
     else:
         st.markdown(f"**Dados da turma:**")
-        st.dataframe(notas, use_container_width=True)
+        st.dataframe(notas_aux, use_container_width=True)
+
+    st.divider()
+
+    def aplicar_edicoes_assistencia():
+        mudancas = st.session_state["_editor_assistencia"]
+        df = st.session_state["info_alunos_dados"]
+
+        for linha, edicao in mudancas["edited_rows"].items():
+            for coluna, novo_valor in edicao.items():
+                df.loc[linha, coluna] = novo_valor
+
+        st.session_state["info_alunos_dados"] = df
+
+
+    if "info_alunos_dados" not in st.session_state:
+        info_alunos = notas[["Matricula", "Nome do Aluno", "Total Faltas"]].copy()
+        info_alunos["NAAPI"] = False
+        info_alunos["Assistência estudantil"] = False
+        info_alunos.drop_duplicates(inplace=True)
+        info_alunos.reset_index(drop=True, inplace=True)
+        st.session_state["info_alunos_dados"] = info_alunos
+
+    st.markdown(f"**Dados sobre assistência dos alunos:**")
+    st.markdown("<div id='tabela-assistencia'></div>", unsafe_allow_html=True)
+
+    st.data_editor(
+        st.session_state["info_alunos_dados"],
+        disabled=["Matricula", "Nome do Aluno", "Total Faltas"],
+        key="_editor_assistencia",
+        on_change=aplicar_edicoes_assistencia,
+    )
 
 else:
     st.warning("Faça o upload do arquivo para visualizar as análises da turma.")

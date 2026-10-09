@@ -73,13 +73,37 @@ if 'notas' in st.session_state and 'info_turma' in st.session_state:
         disciplinas = notas['Disciplina'].unique()
         disciplina_selecionada = st.selectbox("Selecione a disciplina", disciplinas, index=None,placeholder="Selecione uma disciplina",label_visibility='hidden', width=350)
 
+    with st.container(horizontal = True):   
         if aluno_selecionado:
+            fotos_dict = st.session_state.get("fotos_dict", {})
+            if fotos_dict:
+                foto = fotos_dict.get(f'{aluno_selecionado}.png')
+                if foto is not None:
+                    st.image(foto, width=150)
+                else:
+                    st.warning("Foto não encontrada.")
+
             st.metric("Média geral do aluno", round(notas[notas['Nome do Aluno'] == aluno_selecionado]['Nota'].mean(),1), border=True, width=200)
+
             if disciplina_selecionada:
                 media_disciplina = round(notas[(notas['Nome do Aluno'] == aluno_selecionado) & (notas['Disciplina'] == disciplina_selecionada)]['Nota'].mean(),1)
-                st.metric(f"Média do aluno em {disciplina_selecionada}", media_disciplina, border=True, width=350)    
+                st.metric(f"Média do aluno em {disciplina_selecionada}", media_disciplina, border=True, width='content')    
 
+            
+    st.divider()
     if aluno_selecionado:
-        notas_por_disciplina_aluno(notas, aluno_selecionado)
+        if 'info_alunos_dados' in st.session_state:
+            assistencia = st.session_state["info_alunos_dados"]
+            naapi = assistencia.loc[assistencia['Nome do Aluno'] == aluno_selecionado, "NAAPI"].iloc[0]
+            assistencia_estudantil = assistencia.loc[assistencia['Nome do Aluno'] == aluno_selecionado, 'Assistência estudantil'].iloc[0]
+
+            if naapi or assistencia_estudantil:
+                if naapi:
+                    st.text("Este aluno é assistido pelo NAAPI.")
+                if assistencia_estudantil:
+                    st.text("Este aluno participa do programa de assistência estudantil.")
+                st.divider()
+
+            notas_por_disciplina_aluno(notas, aluno_selecionado)
     else:
         st.warning("⚠ Selecione um aluno para visualizar as análises individuais.")    

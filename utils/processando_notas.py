@@ -109,10 +109,10 @@ def gerar_dataframe_notas(dados, lista_codigos):
     Transforma o dataframe para o formato:
     matrícula | aluno | disciplina | nota
     """
-
+    
     notas = pd.melt(
         dados,
-        id_vars=['Matrícula', 'Nome do Aluno'],
+        id_vars=['Matrícula', 'Nome do Aluno', 'Total Faltas'],
         value_vars=lista_codigos
     )
 
@@ -123,11 +123,13 @@ def gerar_dataframe_notas(dados, lista_codigos):
     notas.columns = [
         'Matricula',
         'Nome do Aluno',
+        'Total Faltas',
         'Codigo',
         'Nota'
     ]
 
     notas['Nota'] = pd.to_numeric(notas['Nota'], errors='coerce')
+    notas['Total Faltas'] = pd.to_numeric(notas['Total Faltas'], errors='coerce')
     notas['Codigo'] = notas['Codigo'].replace(DISCIPLINAS)
 
     # Renomeia a coluna
@@ -177,18 +179,16 @@ def extrair_info_turma(arquivo_upload):
     # Garante que o ponteiro do arquivo esteja no início
     arquivo_upload.seek(0)
 
-    # Abre a planilha diretamente do upload
-    book = openpyxl.load_workbook(
+    # Lê as primeiras 5 linhas do arquivo .xls
+    dados = pd.read_excel(
         arquivo_upload,
-        read_only=True,
-        data_only=True
+        header=None,
+        nrows=5,
+        engine="xlrd"
     )
 
-    first_sheet = book.worksheets[0]
-
-    # Obtém as primeiras 5 linhas
-    row_generator = first_sheet.values
-    rows = [row for (_, row) in zip(range(5), row_generator)]
+    # Converte para lista de linhas
+    rows = dados.values.tolist()
 
     # Monta dicionário
     info_turma = {
