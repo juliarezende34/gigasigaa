@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  body { margin: 0; background: transparent; }
+</style>
+<style id="css-dinamico"></style>
+</head>
+<body>
+<div id="raiz"></div>
+
+<script>
+  // Protocolo mínimo de componente Streamlit (v1), sem build/npm.
+  function enviar(tipo, dados) {
+    window.parent.postMessage(
+      Object.assign({ isStreamlitMessage: true, type: tipo }, dados), "*"
+    );
+  }
+
+  let estado = {};        // {nome_do_aluno: texto}
+  let htmlAtual = null;   // evita reconstruir o DOM (e perder o foco) sem necessidade
+  let temporizador = null;
+
+  function enviarValor() {
+    enviar("streamlit:setComponentValue", { value: estado, dataType: "json" });
+  }
+
+  function agendarEnvio() {
+    clearTimeout(temporizador);
+    temporizador = setTimeout(enviarValor, 300);
+  }
+
+  function aplicarRender(args) {
+    // Valores vindos do Python só preenchem o que o navegador ainda não conhece
+    const iniciais = args.valores || {};
+    Object.keys(iniciais).forEach(function (k) {
+      if (!(k in estado)) estado[k] = iniciais[k];
+    });
+
+    if (args.html !== htmlAtual) {
+      htmlAtual = args.html;
+      document.getElementById("css-dinamico").textContent = args.css || "";
+      document.getElementById("raiz").innerHTML = args.html;
+
+      document.querySelectorAll("textarea[data-aluno]").forEach(function (ta) {
+        const nome = ta.dataset.aluno;
+        if (nome in estado) ta.value = estado[nome];
+
+        ta.addEventListener("input", function () {
+          estado[nome] = ta.value;
+          agendarEnvio();
+        });
+        // ao sair do campo envia na hora (ex.: clicar em "Gerar PDF")
+        ta.addEventListener("blur", function () {
+          clearTimeout(temporizador);
+          enviarValor();
+        });
+      });
+    }
+
+    enviar("streamlit:setFrameHeight", { height: args.altura || 600 });
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.data && event.data.type === "streamlit:render") {
+      aplicarRender(event.data.args || {});
+    }
+  });
+
+  enviar("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>

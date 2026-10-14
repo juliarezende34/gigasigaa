@@ -194,14 +194,17 @@ else:
             # LISTA PARA O CONSELHO
             # =========================================================
 
-            mostrar_lista_conselho(
+            relatos = mostrar_lista_conselho(
                 notas_processadas[arq.file_id],
                 alunos_classificados,
                 naapi=naapi,
                 vulneraveis=vulneraveis,
                 fotos=st.session_state.get("fotos_dict", {}),
-                tipo=tipo
+                tipo=tipo,
+                key=f"relatos_{arq.file_id}"
             )
+
+            dados_conselho_pdf[-1]["relatos"] = relatos
 
             st.divider()     
 
@@ -231,7 +234,8 @@ else:
                         fotos=st.session_state.get(
                             "fotos_dict",
                             {}
-                        )
+                        ),
+                        relatos=turma.get("relatos", {})
                     )
 
                     merger.append(BytesIO(pdf_bytes))

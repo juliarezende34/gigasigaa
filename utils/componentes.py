@@ -26,7 +26,18 @@ from reportlab.lib.units import mm
 from xml.sax.saxutils import escape
 from PyPDF2 import PdfMerger
 from io import BytesIO
+import re
 
+# Componente bidirecional: mesma tabela HTML de antes, mas devolvendo ao
+# Python o texto digitado em cada campo de relato.
+_tabela_conselho = components.declare_component(
+    "tabela_conselho",
+    path=os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "componentes_frontend",
+        "tabela_conselho",
+    ),
+)
 
 def normalizar_nome(nome):
     """Padroniza nomes para comparar alunos e arquivos de fotos."""
@@ -62,7 +73,8 @@ def gerar_pdf_conselho(
     tipo=None,
     data=None,
     responsavel="",
-    fotos=None
+    fotos=None,
+    relatos = None
 ):
     """
     Gera o PDF completo do conselho de classe.
@@ -122,6 +134,12 @@ def gerar_pdf_conselho(
     vulneraveis = {
         str(nome).strip().upper()
         for nome in (vulneraveis or [])
+    }
+    
+    # Relatos digitados na tela: {nome do aluno: texto}
+    relatos = {
+        str(nome).strip().upper(): texto
+        for nome, texto in (relatos or {}).items()
     }
 
     notas = notas.copy()
@@ -246,7 +264,7 @@ def gerar_pdf_conselho(
         fontSize=7,
         leading=9,
         alignment=TA_LEFT,
-        textColor=colors.HexColor("#777777"),
+        textColor=colors.HexColor("#222222"),
     )
 
     # =========================================================
@@ -926,9 +944,20 @@ def gerar_pdf_conselho(
         # Relato
         # -----------------------------------------------------
 
+        texto_relato = str(
+            relatos.get(nome_normalizado, "") or ""
+        ).strip()
+
+        if texto_relato:
+            texto_relato = escape(texto_relato).replace(
+                "\n", "<br/>"
+            )
+        else:
+            texto_relato = " "
+
         linha.append(
             Paragraph(
-                " ",
+                texto_relato,
                 estilo_relato
             )
         )
@@ -1736,7 +1765,8 @@ def mostrar_lista_conselho(
     naapi=None,
     vulneraveis=None,
     fotos=None,
-    tipo=None
+    tipo=None,
+    key=None
 ):
     """
     Exibe a lista de alunos para o conselho de classe.
@@ -2147,9 +2177,11 @@ def mostrar_lista_conselho(
         # RELATO
         # -----------------------------------------------------
 
-        relato = """
+        nome_attr = escape(nome, {'"': "&quot;"})
+
+        relato = f"""
         <td class="relato-col">
-            <div class="campo-relato"><input type="text" class="campo-relato"></div>
+            <textarea class="campo-relato" data-aluno="{nome_attr}"></textarea>
         </td>
         """
 
@@ -2430,6 +2462,15 @@ def mostrar_lista_conselho(
                 height: 155px;
             }}
 
+            textarea.campo-relato {{
+                resize: none;
+                font-family: Arial, sans-serif;
+                font-size: 13px;
+                padding: 6px;
+                border: 1px solid #D0D0D0;
+                border-radius: 4px;
+            }}
+
         </style>
 
     </head>
@@ -2493,8 +2534,19 @@ def mostrar_lista_conselho(
         250 + len(alunos) * 180
     )
 
-    components.html(
-        html,
-        height=altura,
-        scrolling=True
+        # O componente precisa do CSS e do corpo separados
+    css = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
+    corpo = re.search(r"<body>(.*)</body>", html, re.S).group(1)
+
+    chave = key or "relatos_conselho"
+
+    relatos = _tabela_conselho(
+        html=corpo,
+        css=css,
+        altura=altura,
+        valores=st.session_state.get(chave) or {},
+        key=chave,
+        default={},
     )
+
+    return relatos or {}
