@@ -1,7 +1,10 @@
 import streamlit as st
 
 pages = {}
-pages['Análises'] = [st.Page("conselho.py", title='Conselho de classe', icon="📝")]
+pages['Análises'] = [
+    st.Page("conselho.py", title='Conselho de classe', icon="📝"),
+    st.Page("analise.py", title='Análise de desempenho', icon='📊')
+]
 # # 1. Ainda não enviou o Excel
 # if not st.session_state.get("upload_concluido", False):
 

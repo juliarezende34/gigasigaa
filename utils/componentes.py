@@ -39,6 +39,17 @@ _tabela_conselho = components.declare_component(
     ),
 )
 
+# Componente genérico: mostra um HTML e devolve o data-clique do item clicado
+_html_clicavel = components.declare_component(
+    "html_clicavel",
+    path=os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "componentes_frontend",
+        "html_clicavel",
+    ),
+)
+
+
 def normalizar_nome(nome):
     """Padroniza nomes para comparar alunos e arquivos de fotos."""
     nome = os.path.splitext(os.path.basename(nome))[0]
@@ -74,7 +85,7 @@ def gerar_pdf_conselho(
     data=None,
     responsavel="",
     fotos=None,
-    relatos = None
+    relatos=None
 ):
     """
     Gera o PDF completo do conselho de classe.
@@ -135,7 +146,7 @@ def gerar_pdf_conselho(
         str(nome).strip().upper()
         for nome in (vulneraveis or [])
     }
-    
+
     # Relatos digitados na tela: {nome do aluno: texto}
     relatos = {
         str(nome).strip().upper(): texto
@@ -1263,7 +1274,13 @@ def gerar_pdf_conselho(
 
     return buffer.getvalue()
 
-def mostrar_panorama_turma(notas, tipo,alunos_naapi=None,alunos_vulneraveis=None):
+def mostrar_panorama_turma(
+    notas,
+    tipo,
+    alunos_naapi=None,
+    alunos_vulneraveis=None,
+    chave_clique=None
+):
     """
     Exibe o panorama da turma e classifica os alunos em quatro níveis,
     considerando notas e faltas.
@@ -1536,9 +1553,15 @@ def mostrar_panorama_turma(notas, tipo,alunos_naapi=None,alunos_vulneraveis=None
             .replace("\n", "&#10;")
         )
 
+        matricula_attr = escape(
+            str(aluno["Matricula"]).strip(),
+            {'"': "&quot;"}
+        )
+
         alunos_html += f"""
         <div
             class="aluno-card"
+            data-clique="{matricula_attr}"
             title="{tooltip}"
             style="
                 background-color: {cores[categoria]};
@@ -1563,6 +1586,8 @@ def mostrar_panorama_turma(notas, tipo,alunos_naapi=None,alunos_vulneraveis=None
     # =========================================================
     # HTML
     # =========================================================
+
+    cursor = "pointer" if chave_clique else "default"
 
     html = f"""
     <!DOCTYPE html>
@@ -1648,7 +1673,7 @@ def mostrar_panorama_turma(notas, tipo,alunos_naapi=None,alunos_vulneraveis=None
 
                 padding: 5px;
 
-                cursor: default;
+                cursor: {cursor};
 
                 transition: transform 0.15s ease;
             }}
@@ -1751,11 +1776,24 @@ def mostrar_panorama_turma(notas, tipo,alunos_naapi=None,alunos_vulneraveis=None
         170 + ((len(alunos) + 9) // 10) * 50
     )
 
-    components.html(
-        html,
-        height=altura,
-        scrolling=False
-    )
+    if chave_clique:
+        # Versão clicável: o clique chega ao Python em st.session_state[chave_clique]
+        css = "".join(re.findall(r"<style>(.*?)</style>", html, re.S))
+        corpo = re.search(r"<body>(.*)</body>", html, re.S).group(1)
+
+        _html_clicavel(
+            html=corpo,
+            css=css,
+            altura=altura,
+            key=chave_clique,
+            default=None,
+        )
+    else:
+        components.html(
+            html,
+            height=altura,
+            scrolling=False
+        )
 
     return alunos
 
@@ -1770,6 +1808,7 @@ def mostrar_lista_conselho(
 ):
     """
     Exibe a lista de alunos para o conselho de classe.
+    Retorna um dict {nome do aluno: texto do relato}.
 
     Parâmetros
     ----------
@@ -2534,7 +2573,7 @@ def mostrar_lista_conselho(
         250 + len(alunos) * 180
     )
 
-        # O componente precisa do CSS e do corpo separados
+# O componente precisa do CSS e do corpo separados
     css = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
     corpo = re.search(r"<body>(.*)</body>", html, re.S).group(1)
 
@@ -2549,4 +2588,4 @@ def mostrar_lista_conselho(
         default={},
     )
 
-    return relatos or {}
+    return relatos or {}

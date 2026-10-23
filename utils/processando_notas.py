@@ -1,3 +1,4 @@
+import re
 import pandas as pd
 import openpyxl
 from os import remove
@@ -44,6 +45,52 @@ DISCIPLINAS = {
     "5PGTI.012": "BANCO DE DADOS",
     "5VEST.083": "EMPREENDEDORISMO"
 }
+
+
+# =========================================================
+# LEGENDA DA PLANILHA
+# =========================================================
+
+def limpar_nome_legenda(nome):
+    """
+    Remove a carga horária do nome da disciplina.
+    Ex.: 'MATEMÁTICA 3 (66,67H)' -> 'MATEMÁTICA 3'
+    """
+
+    nome = re.sub(r'\([^)]*\d[^)]*\)', ' ', str(nome))
+
+    return ' '.join(nome.split())
+
+
+def extrair_legenda(arquivo):
+    """
+    Lê a LEGENDA que fica no rodapé da planilha e devolve
+    {código: nome da disciplina}.
+
+    Serve para as disciplinas cujo código não está no dicionário
+    DISCIPLINAS (ex.: as do 3º ano), que antes ficavam com o código
+    no lugar do nome.
+    """
+
+    legenda = {}
+    lendo = False
+
+    for i in range(arquivo.shape[0]):
+        codigo = arquivo.iat[i, 1]
+
+        if not lendo:
+            lendo = (codigo == 'LEGENDA')
+            continue
+
+        if pd.isna(codigo):
+            break
+
+        nome = arquivo.iat[i, 2]
+
+        if pd.notna(nome):
+            legenda[str(codigo).strip()] = limpar_nome_legenda(nome)
+
+    return legenda
 
 
 # =========================================================
@@ -104,7 +151,7 @@ def obter_codigos_disciplinas(dados):
 # PROCESSAMENTO DAS NOTAS
 # =========================================================
 
-def gerar_dataframe_notas(dados, lista_codigos):
+def gerar_dataframe_notas(dados, lista_codigos, legenda=None):
     """
     Transforma o dataframe para o formato:
     matrícula | aluno | disciplina | nota
@@ -128,9 +175,19 @@ def gerar_dataframe_notas(dados, lista_codigos):
         'Nota'
     ]
 
-    notas['Nota'] = pd.to_numeric(notas['Nota'], errors='coerce')
+    # Algumas notas vêm como texto com vírgula (ex.: "15,5"). Sem trocar
+    # a vírgula por ponto, a conversão as transformava em valor vazio.
+    notas['Nota'] = pd.to_numeric(
+        notas['Nota'].astype(str).str.replace(',', '.', regex=False),
+        errors='coerce'
+    )
     notas['Total Faltas'] = pd.to_numeric(notas['Total Faltas'], errors='coerce')
-    notas['Codigo'] = notas['Codigo'].replace(DISCIPLINAS)
+
+    # O dicionário DISCIPLINAS tem prioridade; a legenda da própria
+    # planilha completa os códigos que ele não conhece
+    nomes = {**(legenda or {}), **DISCIPLINAS}
+
+    notas['Codigo'] = notas['Codigo'].replace(nomes)
 
     # Renomeia a coluna
     notas.rename(columns={'Codigo': 'Disciplina'}, inplace=True)
@@ -229,11 +286,14 @@ def processar_arquivo(arquivo_df, arquivo_upload):
     Executa todo o processamento do arquivo.
     """
 
+    # A legenda precisa ser lida antes: preparar_dataframe a descarta
+    legenda = extrair_legenda(arquivo_df)
+
     dados = preparar_dataframe(arquivo_df)
 
     lista_codigos = obter_codigos_disciplinas(dados)
 
-    notas = gerar_dataframe_notas(dados, lista_codigos)
+    notas = gerar_dataframe_notas(dados, lista_codigos, legenda)
 
     notas.to_csv("notas.csv", sep=";", index=False)
 
