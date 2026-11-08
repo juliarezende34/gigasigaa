@@ -20,7 +20,7 @@ with a:
     tipos = ['1º bimestre - Máximo 20 pontos','2º bimestre - Máximo 30 pontos','3º bimestre - Máximo 20 pontos','4º bimestre - Máximo 30 pontos', 'Semestral: 1º + 2º - Máximo 50 pontos', 'Anual: 1º + 2º + 3º + 4º - Máximo 100 pontos']
     tipo = st.selectbox("**Tipo do conselho**", tipos)
 with b:
-    arquivo = st.file_uploader("**Faça o upload do arquivo Excel**", type=["xlsx", "xls"], accept_multiple_files=True)
+    arquivo = st.file_uploader("**Faça o upload do arquivo Excel**", type=["xls"], accept_multiple_files=True)
     notas_processadas = {}    
     turmas_processadas = {}
     if arquivo is not None:
@@ -208,46 +208,44 @@ else:
 
             st.divider()     
 
-        if st.button("📄 Gerar PDF do Conselho"):
-            with st.spinner("Gerando PDF..."):
+            if st.button("📄 Gerar PDF do Conselho"):
+                with st.spinner("Gerando PDF..."):
 
-                merger = PdfMerger()
+                    merger = PdfMerger()
 
-                for turma in dados_conselho_pdf:
+                    for turma in dados_conselho_pdf:
+                        pdf_bytes = gerar_pdf_conselho(
+                            notas=turma["notas"],
+                            alunos_classificados=turma["alunos_classificados"],
+                            info_turma=turma["info_turma"],
+                            naapi=st.session_state.get(turma["naapi"], []),
+                            vulneraveis=st.session_state.get(turma["vulneraveis"], []),
+                            tipo=tipo,
+                            data=data,
+                            responsavel=responsavel,
+                            fotos=st.session_state.get("fotos_dict", {}),
+                            relatos=turma.get("relatos", {})
+                        )
+                        merger.append(BytesIO(pdf_bytes))
 
-                    pdf_bytes = gerar_pdf_conselho(
-                        notas=turma["notas"],
-                        alunos_classificados=turma["alunos_classificados"],
-                        info_turma=turma["info_turma"],
-                        naapi=st.session_state.get(
-                            turma["naapi"],
-                            []
-                        ),
+                    pdf_final = BytesIO()
+                    merger.write(pdf_final)
+                    merger.close()
 
-                        vulneraveis=st.session_state.get(
-                            turma["vulneraveis"],
-                            []
-                        ),
-                        tipo=tipo,
-                        data=data,
-                        responsavel=responsavel,
-                        fotos=st.session_state.get(
-                            "fotos_dict",
-                            {}
-                        ),
-                        relatos=turma.get("relatos", {})
-                    )
+                    nome = f"conselho_{datetime.now():%Y-%m-%d_%H-%M}"
+                    try:
+                        caminho = salvar_pdf(pdf_final.getvalue(), nome)
+                        st.session_state["pdf_salvo"] = str(caminho)
+                    except OSError as e:
+                        st.session_state.pop("pdf_salvo", None)
+                        st.error(f"Não foi possível salvar o PDF: {e}")
 
-                    merger.append(BytesIO(pdf_bytes))
+            # Fica fora do if do botão para não sumir quando a página recarregar
+            caminho_salvo = st.session_state.get("pdf_salvo")
 
-                pdf_final = BytesIO()
-                merger.write(pdf_final)
-                merger.close()
-                pdf_final.seek(0)
+            if caminho_salvo and Path(caminho_salvo).exists():
+                st.success(f"✅ PDF salvo em: `{caminho_salvo}`")
 
-            st.download_button(
-                "⬇️ Baixar PDF",
-                data=pdf_final,
-                file_name="conselho_completo.pdf",
-                mime="application/pdf"
-            )
+                c1, c2, _ = st.columns([1, 1, 4])
+                with c1:
+                    st.button("📄 Abrir PDF", on_click=abrir_pdf, args=(caminho_salvo,))

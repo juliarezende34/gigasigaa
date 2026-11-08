@@ -69,7 +69,7 @@ with b:
 
             arq = st.file_uploader(
                 f"**{etapa}** - planilha Excel",
-                type=["xlsx", "xls"],
+                type=["xls"],
                 key=f"upload_vigente_{etapa}",
                 disabled=not anterior_enviado,
                 help=(
