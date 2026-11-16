@@ -28,49 +28,6 @@ from PyPDF2 import PdfMerger
 from io import BytesIO
 import re
 
-import os
-import sys
-import subprocess
-from datetime import datetime
-from pathlib import Path
-
-
-def pasta_destino() -> Path:
-    pasta = Path.home() / "Downloads"
-    if not pasta.exists():
-        pasta = Path.home()
-    return pasta
-
-
-def salvar_pdf(pdf_bytes: bytes, nome_base: str) -> Path:
-    """Salva o PDF sem sobrescrever arquivos existentes."""
-    pasta = pasta_destino()
-    destino = pasta / f"{nome_base}.pdf"
-    n = 1
-    while destino.exists():
-        destino = pasta / f"{nome_base} ({n}).pdf"
-        n += 1
-    destino.write_bytes(pdf_bytes)
-    return destino
-
-
-def abrir_pdf(caminho: str):
-    if sys.platform == "win32":
-        os.startfile(caminho)
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", caminho])
-    else:
-        subprocess.Popen(["xdg-open", caminho])
-
-
-def abrir_pasta(caminho: str):
-    if sys.platform == "win32":
-        subprocess.Popen(["explorer", f"/select,{caminho}"])
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", caminho])
-    else:
-        subprocess.Popen(["xdg-open", str(Path(caminho).parent)])
-
 # Componente bidirecional: mesma tabela HTML de antes, mas devolvendo ao
 # Python o texto digitado em cada campo de relato.
 _tabela_conselho = components.declare_component(
