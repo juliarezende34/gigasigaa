@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  body { margin: 0; background: transparent; }
+</style>
+<style id="css-dinamico"></style>
+</head>
+<body>
+<div id="raiz"></div>
+
+<script>
+  // Componente Streamlit (v1) genérico: mostra o HTML recebido e devolve
+  // ao Python o valor do atributo data-clique do elemento clicado.
+  function enviar(tipo, dados) {
+    window.parent.postMessage(
+      Object.assign({ isStreamlitMessage: true, type: tipo }, dados), "*"
+    );
+  }
+
+  let htmlAtual = null;
+  const raiz = document.getElementById("raiz");
+
+  // Um único ouvinte (delegação): continua valendo quando o HTML é refeito
+  raiz.addEventListener("click", function (e) {
+    const alvo = e.target.closest("[data-clique]");
+    if (!alvo) return;
+    enviar("streamlit:setComponentValue", {
+      // "n" muda a cada clique, então clicar no mesmo item de novo também é detectado
+      value: { valor: alvo.dataset.clique, n: Date.now() },
+      dataType: "json"
+    });
+  });
+
+  window.addEventListener("message", function (event) {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    const args = event.data.args || {};
+
+    if (args.html !== htmlAtual) {
+      htmlAtual = args.html;
+      document.getElementById("css-dinamico").textContent = args.css || "";
+      raiz.innerHTML = args.html;
+    }
+    enviar("streamlit:setFrameHeight", { height: args.altura || 300 });
+  });
+
+  enviar("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>

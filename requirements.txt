@@ -1,0 +1,11 @@
+streamlit
+pandas
+numpy
+matplotlib
+openpyxl
+plotly
+streamlit-navigation-bar
+google-api-python-client
+db-dtypes
+xlrd
+rich
