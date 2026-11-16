@@ -3,6 +3,7 @@ import pandas as pd
 import os
 from utils.processando_notas import processar_arquivo
 from utils.componentes import *
+import datetime
 
 st.set_page_config(layout="wide")
 st.header("Conselho de classe", divider='blue')
@@ -208,44 +209,61 @@ else:
 
             st.divider()     
 
-            if st.button("📄 Gerar PDF do Conselho"):
-                with st.spinner("Gerando PDF..."):
+            
+        # =========================================================
+        # GERAÇÃO DO PDF
+        # =========================================================
 
-                    merger = PdfMerger()
+        if st.button("📄 Gerar PDF do Conselho", key="gerar"):
 
-                    for turma in dados_conselho_pdf:
-                        pdf_bytes = gerar_pdf_conselho(
-                            notas=turma["notas"],
-                            alunos_classificados=turma["alunos_classificados"],
-                            info_turma=turma["info_turma"],
-                            naapi=st.session_state.get(turma["naapi"], []),
-                            vulneraveis=st.session_state.get(turma["vulneraveis"], []),
-                            tipo=tipo,
-                            data=data,
-                            responsavel=responsavel,
-                            fotos=st.session_state.get("fotos_dict", {}),
-                            relatos=turma.get("relatos", {})
-                        )
-                        merger.append(BytesIO(pdf_bytes))
+            with st.spinner("Gerando PDF..."):
 
-                    pdf_final = BytesIO()
-                    merger.write(pdf_final)
-                    merger.close()
+                merger = PdfMerger()
 
-                    nome = f"conselho_{datetime.now():%Y-%m-%d_%H-%M}"
-                    try:
-                        caminho = salvar_pdf(pdf_final.getvalue(), nome)
-                        st.session_state["pdf_salvo"] = str(caminho)
-                    except OSError as e:
-                        st.session_state.pop("pdf_salvo", None)
-                        st.error(f"Não foi possível salvar o PDF: {e}")
+                for turma in dados_conselho_pdf:
 
-            # Fica fora do if do botão para não sumir quando a página recarregar
-            caminho_salvo = st.session_state.get("pdf_salvo")
+                    pdf_bytes = gerar_pdf_conselho(
+                        notas=turma["notas"],
+                        alunos_classificados=turma["alunos_classificados"],
+                        info_turma=turma["info_turma"],
+                        naapi=st.session_state.get(turma["naapi"], []),
+                        vulneraveis=st.session_state.get(turma["vulneraveis"], []),
+                        tipo=tipo,
+                        data=data,
+                        responsavel=responsavel,
+                        fotos=st.session_state.get("fotos_dict", {}),
+                        relatos=turma.get("relatos", {})
+                    )
 
-            if caminho_salvo and Path(caminho_salvo).exists():
-                st.success(f"✅ PDF salvo em: `{caminho_salvo}`")
+                    merger.append(BytesIO(pdf_bytes))
 
-                c1, c2, _ = st.columns([1, 1, 4])
-                with c1:
-                    st.button("📄 Abrir PDF", on_click=abrir_pdf, args=(caminho_salvo,))
+                pdf_final = BytesIO()
+                merger.write(pdf_final)
+                merger.close()
+
+                pdf_final.seek(0)
+
+                # Armazena o PDF na sessão
+                st.session_state["pdf_conselho_bytes"] = pdf_final.getvalue()
+
+                st.session_state["pdf_conselho_nome"] = (
+                    f"conselho_{datetime.datetime.now():%Y-%m-%d_%H-%M}.pdf"
+                )
+
+            st.success("PDF gerado com sucesso!")
+
+
+        # =========================================================
+        # DOWNLOAD DO PDF
+        # =========================================================
+
+        if st.session_state.get("pdf_conselho_bytes"):
+
+            st.download_button(
+                label="📥 Baixar PDF do Conselho",
+                data=st.session_state["pdf_conselho_bytes"],
+                file_name=st.session_state["pdf_conselho_nome"],
+                mime="application/pdf",
+                key="baixar_pdf_conselho",
+                on_click="ignore"
+            )
