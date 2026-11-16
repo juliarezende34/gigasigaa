@@ -283,29 +283,28 @@ def extrair_info_turma(arquivo_upload):
 
 def processar_arquivo(arquivo_df, arquivo_upload):
     """
-    Executa todo o processamento do arquivo.
+    Executa todo o processamento do arquivo sem salvar arquivos
+    no disco, retornando os resultados em DataFrames.
     """
 
-    # A legenda precisa ser lida antes: preparar_dataframe a descarta
+    # Extrai a legenda antes de preparar o DataFrame,
+    # pois essa etapa remove as linhas da legenda.
     legenda = extrair_legenda(arquivo_df)
 
+    # Prepara os dados da planilha
     dados = preparar_dataframe(arquivo_df)
 
+    # Obtém os códigos das disciplinas
     lista_codigos = obter_codigos_disciplinas(dados)
 
-    notas = gerar_dataframe_notas(dados, lista_codigos, legenda)
-
-    notas.to_csv("notas.csv", sep=";", index=False)
-
-    limpar_csv_notas("notas.csv")
-
-    # Usa o próprio upload
-    info_turma_df = extrair_info_turma(arquivo_upload)
-
-    info_turma_df.to_csv(
-        "info_turma.csv",
-        sep=";",
-        index=False
+    # Gera o DataFrame de notas
+    notas = gerar_dataframe_notas(
+        dados,
+        lista_codigos,
+        legenda
     )
+
+    # Extrai as informações da turma
+    info_turma_df = extrair_info_turma(arquivo_upload)
 
     return notas, info_turma_df
