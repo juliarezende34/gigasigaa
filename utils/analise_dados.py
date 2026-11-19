@@ -23,9 +23,9 @@ TIPOS = [
     "1º bimestre - Máximo 20 pontos",
     "2º bimestre - Máximo 30 pontos",
     "3º bimestre - Máximo 20 pontos",
-    "4º bimestre - Máximo 30 pontos",
-    "Semestral: 1º + 2º - Máximo 50 pontos",
-    "Anual: 1º + 2º + 3º + 4º - Máximo 100 pontos",
+    "4º bimestre - Máximo 30 pontos"#,
+    # "Semestral: 1º + 2º - Máximo 50 pontos",
+    # "Anual: 1º + 2º + 3º + 4º - Máximo 100 pontos",
 ]
 
 TIPOS_BIMESTRES = TIPOS[:4]
@@ -36,9 +36,9 @@ ETAPA_DO_TIPO = dict(zip(
         "1º Bimestre",
         "2º Bimestre",
         "3º Bimestre",
-        "4º Bimestre",
-        "1º + 2º Bimestre",
-        "Nota Final",
+        "4º Bimestre"#,
+        # "1º + 2º Bimestre",
+        # "Nota Final",
     ],
 ))
 
@@ -48,9 +48,9 @@ ROTULO_CURTO = {
     "1º Bimestre": "B1",
     "2º Bimestre": "B2",
     "3º Bimestre": "B3",
-    "4º Bimestre": "B4",
-    "1º + 2º Bimestre": "1º+2º",
-    "Nota Final": "Final",
+    "4º Bimestre": "B4"#,
+    # "1º + 2º Bimestre": "1º+2º",
+    # "Nota Final": "Final",
 }
 
 # =============================================================================

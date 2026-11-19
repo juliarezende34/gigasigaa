@@ -8,6 +8,20 @@ import datetime
 st.set_page_config(layout="wide")
 st.header("Conselho de classe", divider='blue')
 
+# =========================================================
+# CONFIGURAÇÃO DOS BIMESTRES
+# =========================================================
+# Cada bloco de upload corresponde a um bimestre.
+# "tipo" mantém o mesmo texto que antes vinha do selectbox, pois é o
+# valor que as funções de utils/componentes esperam receber.
+# "etapa" é o texto que deve aparecer no campo 'Etapa:' do arquivo.
+BIMESTRES = [
+    {"etapa": "1º Bimestre", "tipo": "1º bimestre - Máximo 20 pontos"},
+    {"etapa": "2º Bimestre", "tipo": "2º bimestre - Máximo 30 pontos"},
+    {"etapa": "3º Bimestre", "tipo": "3º bimestre - Máximo 20 pontos"},
+    {"etapa": "4º Bimestre", "tipo": "4º bimestre - Máximo 30 pontos"},
+]
+
 w, x, y, z = st.columns(4)
 
 with w:
@@ -16,27 +30,53 @@ with w:
 with x:
     responsavel = st.text_input("Responsável")
 
-a, b, c = st.columns(3)
-with a:
-    tipos = ['1º bimestre - Máximo 20 pontos','2º bimestre - Máximo 30 pontos','3º bimestre - Máximo 20 pontos','4º bimestre - Máximo 30 pontos', 'Semestral: 1º + 2º - Máximo 50 pontos', 'Anual: 1º + 2º + 3º + 4º - Máximo 100 pontos']
-    tipo = st.selectbox("**Tipo do conselho**", tipos)
-with b:
-    arquivo = st.file_uploader("**Faça o upload do arquivo Excel**", type=["xls"], accept_multiple_files=True)
-    notas_processadas = {}    
-    turmas_processadas = {}
-    if arquivo is not None:
-        with st.spinner("Processando..."):
-            for a in arquivo:
-                arquivo_df = pd.read_excel(a)
-                notas, info_turma = processar_arquivo(
-                    arquivo_df,
-                    a
-                )
-                notas_processadas[a.file_id] = notas
-                turmas_processadas[a.file_id] = info_turma
-                # st.session_state['notas'] = notas
-                # st.session_state['info_turma'] = info_turma
-with c:
+# =========================================================
+# UPLOAD DAS NOTAS (UM BLOCO POR BIMESTRE)
+# =========================================================
+
+st.markdown("**Faça o upload dos arquivos Excel**")
+st.caption(
+    "Cada bimestre só é liberado depois que o bimestre anterior tiver "
+    "pelo menos um arquivo."
+)
+
+colunas_upload = st.columns(4)
+arquivos_por_bimestre = []
+
+for i, bim in enumerate(BIMESTRES):
+    # O 1º bimestre está sempre liberado; os demais dependem do anterior.
+    # Como o Streamlit executa de cima para baixo, o valor do uploader
+    # anterior já está disponível aqui.
+    liberado = (i == 0) or len(arquivos_por_bimestre[i - 1]) > 0
+
+    with colunas_upload[i]:
+        arquivos = st.file_uploader(
+            f"**{bim['tipo']}**",
+            type=["xls"],
+            accept_multiple_files=True,
+            disabled=not liberado,
+            key=f"uploader_bimestre_{i + 1}"
+        )
+
+        if not liberado:
+            st.caption(
+                f"🔒 Envie ao menos um arquivo do "
+                f"{BIMESTRES[i - 1]['etapa']} para liberar."
+            )
+            # Se o bloco anterior foi esvaziado depois, ignora o que
+            # ficou neste bloco (os arquivos voltam a valer se o bloco
+            # anterior receber arquivos de novo).
+            arquivos = []
+
+    arquivos_por_bimestre.append(arquivos)
+
+# =========================================================
+# UPLOAD DAS FOTOS
+# =========================================================
+
+col_fotos, _ = st.columns([1, 2])
+
+with col_fotos:
     fotos_alunos = st.file_uploader(
         "**Faça o upload de uma pasta com as fotos dos alunos (opcional)**",
         accept_multiple_files="directory",
@@ -80,190 +120,208 @@ with c:
 
 st.divider()
 
-etapas_esperadas = {
-    '1º bimestre - Máximo 20 pontos': '1º Bimestre',
-    '2º bimestre - Máximo 30 pontos': '2º Bimestre',
-    '3º bimestre - Máximo 20 pontos': '3º Bimestre',
-    '4º bimestre - Máximo 30 pontos': '4º Bimestre',
-    'Semestral: 1º + 2º - Máximo 50 pontos': '1º + 2º Bimestre',
-    'Anual: 1º + 2º + 3º + 4º - Máximo 100 pontos': 'Nota Final'
-}
+# =========================================================
+# PROCESSAMENTO DOS ARQUIVOS
+# =========================================================
+# Lista ordenada por bimestre. Cada item guarda o arquivo, o bimestre
+# do bloco em que foi enviado e o resultado do processamento.
 
-etapa_esperada = etapas_esperadas[tipo]
+turmas = []
 
-arquivos_invalidos = []
+if any(arquivos_por_bimestre):
+    with st.spinner("Processando..."):
+        for bim, arquivos in zip(BIMESTRES, arquivos_por_bimestre):
+            for arq in arquivos:
+                arquivo_df = pd.read_excel(arq)
+                notas, info_turma = processar_arquivo(
+                    arquivo_df,
+                    arq
+                )
+                turmas.append({
+                    "arq": arq,
+                    "file_id": arq.file_id,
+                    "etapa_esperada": bim["etapa"],
+                    "tipo": bim["tipo"],
+                    "notas": notas,
+                    "info_turma": info_turma,
+                })
 
-for arq in arquivo:
-    etapa_arquivo = turmas_processadas[arq.file_id]['Etapa:'][0]
+# =========================================================
+# VALIDAÇÃO: O ARQUIVO PERTENCE AO BIMESTRE DO BLOCO?
+# =========================================================
 
-    if etapa_arquivo != etapa_esperada:
-        arquivos_invalidos.append(
-            (arq.name, etapa_arquivo)
-        )
+arquivos_invalidos = [
+    t for t in turmas
+    if t["info_turma"]['Etapa:'][0] != t["etapa_esperada"]
+]
 
 if arquivos_invalidos:
     st.error(
-        f"Os arquivos enviados devem corresponder à etapa "
-        f"**{etapa_esperada}**."
+        "Há arquivos enviados no bloco de bimestre errado. "
+        "Corrija ou remova esses arquivos para continuar."
     )
 
-    for nome, etapa in arquivos_invalidos:
+    for t in arquivos_invalidos:
         st.warning(
-            f"**{nome}** corresponde à etapa **{etapa}**."
+            f"**{t['arq'].name}** foi enviado no bloco do "
+            f"**{t['etapa_esperada']}**, mas corresponde à etapa "
+            f"**{t['info_turma']['Etapa:'][0]}**."
         )
 
-else:
-    if (arquivo is not None) and len(notas_processadas) > 0:
-        dados_conselho_pdf = []
-        for arq in arquivo:
-            col1, col2, col3, col4 = st.columns(4)
+elif len(turmas) > 0:
+    dados_conselho_pdf = []
 
-            with col1:
-                st.markdown(
-                    f"**Curso**<br>"
-                    f"{turmas_processadas[arq.file_id]['Nível'][0]}",
-                    unsafe_allow_html=True
-                )
+    for t in turmas:
+        file_id = t["file_id"]
+        notas = t["notas"]
+        info_turma = t["info_turma"]
+        tipo = t["tipo"]
 
-            with col2:
-                st.markdown(
-                    f"**Turma**<br>"
-                    f"{turmas_processadas[arq.file_id]['Turma:'][0]}",
-                    unsafe_allow_html=True
-                )
+        col1, col2, col3, col4 = st.columns(4)
 
-            with col3:
-                st.markdown(
-                    f"**Etapa**<br>"
-                    f"{turmas_processadas[arq.file_id]['Etapa:'][0]}",
-                    unsafe_allow_html=True
-                )
-
-            with col4:
-                st.markdown(
-                    f"**Período letivo**<br>"
-                    f"{turmas_processadas[arq.file_id]['Período Letivo:'][0]}",
-                    unsafe_allow_html=True
-                )
-
-            col5, col6 = st.columns(2)
-            key_naapi = f"naapi_{arq.file_id}"
-            key_vulneraveis = f"vulneraveis_{arq.file_id}"
-
-            with col5:
-                st.multiselect(
-                    "Alunos assistidos pelo NAAPI:",
-                    notas_processadas[arq.file_id]['Nome do Aluno'].unique(),
-                    key=key_naapi
-                )
-
-            with col6:
-                st.multiselect(
-                    "Alunos vulneráveis:",
-                    notas_processadas[arq.file_id]['Nome do Aluno'].unique(),
-                    key=key_vulneraveis
-                )
-
-            naapi = st.session_state.get(key_naapi, [])
-            vulneraveis = st.session_state.get(key_vulneraveis, [])
-            #mostrar_panorama_turma(notas_processadas[arq.file_id], tipo, alunos_naapi=naapi, alunos_vulneraveis=vulneraveis)
-
-            st.divider()
-
-            # =========================================================
-            # PANORAMA
-            # =========================================================
-
-            alunos_classificados = mostrar_panorama_turma(
-                notas_processadas[arq.file_id],
-                tipo,
-                alunos_naapi=naapi,
-                alunos_vulneraveis=vulneraveis
+        with col1:
+            st.markdown(
+                f"**Curso**<br>"
+                f"{info_turma['Nível'][0]}",
+                unsafe_allow_html=True
             )
 
-            dados_conselho_pdf.append({
-                "file_id": arq.file_id,
-                "notas": notas_processadas[arq.file_id],
-                "info_turma": turmas_processadas[arq.file_id],
-                "alunos_classificados": alunos_classificados,
-                "naapi": key_naapi,
-                "vulneraveis": key_vulneraveis
-            })
-
-
-            # =========================================================
-            # LISTA PARA O CONSELHO
-            # =========================================================
-
-            relatos = mostrar_lista_conselho(
-                notas_processadas[arq.file_id],
-                alunos_classificados,
-                naapi=naapi,
-                vulneraveis=vulneraveis,
-                fotos=st.session_state.get("fotos_dict", {}),
-                tipo=tipo,
-                key=f"relatos_{arq.file_id}"
+        with col2:
+            st.markdown(
+                f"**Turma**<br>"
+                f"{info_turma['Turma:'][0]}",
+                unsafe_allow_html=True
             )
 
-            dados_conselho_pdf[-1]["relatos"] = relatos
+        with col3:
+            st.markdown(
+                f"**Etapa**<br>"
+                f"{info_turma['Etapa:'][0]}",
+                unsafe_allow_html=True
+            )
 
-            st.divider()     
+        with col4:
+            st.markdown(
+                f"**Período letivo**<br>"
+                f"{info_turma['Período Letivo:'][0]}",
+                unsafe_allow_html=True
+            )
 
-            
+        col5, col6 = st.columns(2)
+        key_naapi = f"naapi_{file_id}"
+        key_vulneraveis = f"vulneraveis_{file_id}"
+
+        with col5:
+            st.multiselect(
+                "Alunos assistidos pelo NAAPI:",
+                notas['Nome do Aluno'].unique(),
+                key=key_naapi
+            )
+
+        with col6:
+            st.multiselect(
+                "Alunos vulneráveis:",
+                notas['Nome do Aluno'].unique(),
+                key=key_vulneraveis
+            )
+
+        naapi = st.session_state.get(key_naapi, [])
+        vulneraveis = st.session_state.get(key_vulneraveis, [])
+
+        st.divider()
+
         # =========================================================
-        # GERAÇÃO DO PDF
+        # PANORAMA
         # =========================================================
 
-        if st.button("📄 Gerar PDF do Conselho", key="gerar"):
+        alunos_classificados = mostrar_panorama_turma(
+            notas,
+            tipo,
+            alunos_naapi=naapi,
+            alunos_vulneraveis=vulneraveis
+        )
 
-            with st.spinner("Gerando PDF..."):
+        dados_conselho_pdf.append({
+            "file_id": file_id,
+            "notas": notas,
+            "info_turma": info_turma,
+            "tipo": tipo,
+            "alunos_classificados": alunos_classificados,
+            "naapi": key_naapi,
+            "vulneraveis": key_vulneraveis
+        })
 
-                merger = PdfMerger()
+        # =========================================================
+        # LISTA PARA O CONSELHO
+        # =========================================================
 
-                for turma in dados_conselho_pdf:
+        relatos = mostrar_lista_conselho(
+            notas,
+            alunos_classificados,
+            naapi=naapi,
+            vulneraveis=vulneraveis,
+            fotos=st.session_state.get("fotos_dict", {}),
+            tipo=tipo,
+            key=f"relatos_{file_id}"
+        )
 
-                    pdf_bytes = gerar_pdf_conselho(
-                        notas=turma["notas"],
-                        alunos_classificados=turma["alunos_classificados"],
-                        info_turma=turma["info_turma"],
-                        naapi=st.session_state.get(turma["naapi"], []),
-                        vulneraveis=st.session_state.get(turma["vulneraveis"], []),
-                        tipo=tipo,
-                        data=data,
-                        responsavel=responsavel,
-                        fotos=st.session_state.get("fotos_dict", {}),
-                        relatos=turma.get("relatos", {})
-                    )
+        dados_conselho_pdf[-1]["relatos"] = relatos
 
-                    merger.append(BytesIO(pdf_bytes))
+        st.divider()
 
-                pdf_final = BytesIO()
-                merger.write(pdf_final)
-                merger.close()
+    # =========================================================
+    # GERAÇÃO DO PDF
+    # =========================================================
 
-                pdf_final.seek(0)
+    if st.button("📄 Gerar PDF do Conselho", key="gerar"):
 
-                # Armazena o PDF na sessão
-                st.session_state["pdf_conselho_bytes"] = pdf_final.getvalue()
+        with st.spinner("Gerando PDF..."):
 
-                st.session_state["pdf_conselho_nome"] = (
-                    f"conselho_{datetime.datetime.now():%Y-%m-%d_%H-%M}.pdf"
+            merger = PdfMerger()
+
+            for turma in dados_conselho_pdf:
+
+                pdf_bytes = gerar_pdf_conselho(
+                    notas=turma["notas"],
+                    alunos_classificados=turma["alunos_classificados"],
+                    info_turma=turma["info_turma"],
+                    naapi=st.session_state.get(turma["naapi"], []),
+                    vulneraveis=st.session_state.get(turma["vulneraveis"], []),
+                    tipo=turma["tipo"],
+                    data=data,
+                    responsavel=responsavel,
+                    fotos=st.session_state.get("fotos_dict", {}),
+                    relatos=turma.get("relatos", {})
                 )
 
-            st.success("PDF gerado com sucesso!")
+                merger.append(BytesIO(pdf_bytes))
 
+            pdf_final = BytesIO()
+            merger.write(pdf_final)
+            merger.close()
 
-        # =========================================================
-        # DOWNLOAD DO PDF
-        # =========================================================
+            pdf_final.seek(0)
 
-        if st.session_state.get("pdf_conselho_bytes"):
+            # Armazena o PDF na sessão
+            st.session_state["pdf_conselho_bytes"] = pdf_final.getvalue()
 
-            st.download_button(
-                label="📥 Baixar PDF do Conselho",
-                data=st.session_state["pdf_conselho_bytes"],
-                file_name=st.session_state["pdf_conselho_nome"],
-                mime="application/pdf",
-                key="baixar_pdf_conselho",
-                on_click="ignore"
+            st.session_state["pdf_conselho_nome"] = (
+                f"conselho_{datetime.datetime.now():%Y-%m-%d_%H-%M}.pdf"
             )
+
+        st.success("PDF gerado com sucesso!")
+
+    # =========================================================
+    # DOWNLOAD DO PDF
+    # =========================================================
+
+    if st.session_state.get("pdf_conselho_bytes"):
+
+        st.download_button(
+            label="📥 Baixar PDF do Conselho",
+            data=st.session_state["pdf_conselho_bytes"],
+            file_name=st.session_state["pdf_conselho_nome"],
+            mime="application/pdf",
+            key="baixar_pdf_conselho",
+            on_click="ignore"
+        )
