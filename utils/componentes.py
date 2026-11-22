@@ -1437,7 +1437,7 @@ def mostrar_panorama_turma(
 
         if (
             disciplinas_abaixo_60 == 1
-            or media > 50
+            or media < 80
         ):
             return "Regular"
 
