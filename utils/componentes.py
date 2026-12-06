@@ -244,6 +244,15 @@ def gerar_pdf_conselho(
         alignment=TA_CENTER,
     )
 
+    estilo_celula_naapi = ParagraphStyle(
+        "Celula naapi",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=7,
+        leading=8,
+        alignment=TA_CENTER,
+    )
+    
     estilo_celula_esquerda = ParagraphStyle(
         "CelulaEsquerda",
         parent=estilo_celula,
@@ -618,7 +627,7 @@ def gerar_pdf_conselho(
     cabecalho = [
         Paragraph("<b>Aluno</b>", estilo_celula),
         Paragraph(
-            "<b>NAAPI /<br/>Vulnerável</b>",
+            "<b class='naapi-header'>NAAPI /<br/>Vulnerável</b>",
             estilo_celula
         )
     ]
@@ -903,45 +912,18 @@ def gerar_pdf_conselho(
                     )
                 )
 
-        # -----------------------------------------------------
-        # Síntese
-        # -----------------------------------------------------
-
-        media = dados_aluno["Nota"].mean()
-
-        if pd.isna(media):
-            percentual_media = 0
-        else:
-            percentual_media = (
-                media / maximo_pontos
-            ) * 100
-
-        disciplinas_abaixo = (
-            dados_aluno[
-                (
-                    dados_aluno["Nota"]
-                    / maximo_pontos
-                    * 100
-                ) < 60
-            ]["Disciplina"]
-            .nunique()
+        abaixo_40, de_40_a_60, sem_nota = metricas_sintese(
+            notas_por_disciplina,
+            disciplinas,
+            maximo_pontos
         )
-
-        if disciplinas_abaixo == 1:
-            texto_disciplinas = (
-                "1 disciplina abaixo de 60%"
-            )
-        else:
-            texto_disciplinas = (
-                f"{disciplinas_abaixo} disciplinas "
-                f"abaixo de 60%"
-            )
 
         sintese_texto = (
             f"<b>{categoria}</b><br/><br/>"
-            f"Média: {percentual_media:.1f}%<br/>"
-            f"{texto_disciplinas}<br/>"
-            f"Faltas: {formatar_numero(faltas)}"
+            f"Disciplinas nota &lt; 40%: {abaixo_40}<br/>"
+            f"Disciplinas 40% &lt;= nota &lt; 60%: {de_40_a_60}<br/>"
+            f"Faltas: {formatar_numero(faltas)}<br/>"
+            f"Disciplinas sem nota: {sem_nota}"
         )
 
         linha.append(
@@ -1797,6 +1779,65 @@ def mostrar_panorama_turma(
 
     return alunos
 
+def estado_conselho(key):
+    """
+    Lê o que a tabela do conselho já devolveu ao Python: relatos digitados e
+    caixas NAAPI / Vulnerável marcadas.
+
+    Pode ser chamada ANTES de desenhar o panorama: o valor do componente já
+    está em st.session_state no início de cada execução. Assim o panorama e a
+    tabela refletem a marcação mais recente na mesma execução.
+
+    Retorna {"relatos": {nome: texto}, "naapi": [nomes], "vulneraveis": [nomes]}
+    """
+    estado = st.session_state.get(key)
+
+    if not isinstance(estado, dict):
+        estado = {}
+
+    return {
+        "relatos": dict(estado.get("relatos") or {}),
+        "naapi": list(estado.get("naapi") or []),
+        "vulneraveis": list(estado.get("vulneraveis") or []),
+    }
+
+
+def metricas_sintese(notas_do_aluno, disciplinas, maximo_pontos):
+    """
+    Conta as disciplinas de um aluno por situação da nota. Usada na tabela
+    da tela e no PDF, para os dois mostrarem os mesmos números.
+
+    notas_do_aluno : dict {disciplina: nota}; nota vazia/NaN ou disciplina
+                     ausente = sem nota
+    disciplinas    : todas as disciplinas da turma
+    maximo_pontos  : nota máxima do período (os percentuais são sobre ela)
+
+    Retorna (abaixo_40, de_40_a_60, sem_nota):
+        abaixo_40  -> nota < 40%
+        de_40_a_60 -> 40% <= nota < 60%
+        sem_nota   -> campo vazio
+    """
+    abaixo_40 = 0
+    de_40_a_60 = 0
+    sem_nota = 0
+
+    for disciplina in disciplinas:
+        nota = notas_do_aluno.get(disciplina)
+
+        if nota is None or pd.isna(nota):
+            sem_nota += 1
+            continue
+
+        percentual = float(nota) / maximo_pontos * 100
+
+        if percentual < 40:
+            abaixo_40 += 1
+        elif percentual < 60:
+            de_40_a_60 += 1
+
+    return abaixo_40, de_40_a_60, sem_nota
+
+
 def mostrar_lista_conselho(
     notas,
     alunos_classificados,
@@ -1804,11 +1845,16 @@ def mostrar_lista_conselho(
     vulneraveis=None,
     fotos=None,
     tipo=None,
-    key=None
+    key=None,
+    valores_iniciais=None
 ):
     """
     Exibe a lista de alunos para o conselho de classe.
     Retorna um dict {nome do aluno: texto do relato}.
+
+    A coluna NAAPI / Vulnerável tem uma caixa de seleção para cada situação.
+    O que o usuário marca volta ao Python junto com os relatos; use
+    estado_conselho(key) para ler as marcações (lista de nomes).
 
     Parâmetros
     ----------
@@ -1820,16 +1866,25 @@ def mostrar_lista_conselho(
         contendo a classificação de cada aluno.
 
     naapi : list, opcional
-        Lista de alunos acompanhados pelo NAAPI.
+        Alunos marcados como acompanhados pelo NAAPI (caixas já marcadas).
 
     vulneraveis : list, opcional
-        Lista de alunos em situação de vulnerabilidade.
+        Alunos marcados como em situação de vulnerabilidade.
 
     fotos : dict, opcional
         Dicionário contendo as fotos dos alunos.
 
     tipo : str, opcional
         Tipo do conselho selecionado.
+
+    key : str, opcional
+        Chave do componente (a mesma passada a estado_conselho).
+
+    valores_iniciais : dict, opcional
+        {"relatos": ..., "naapi": ..., "vulneraveis": ...} com o que a tabela
+        deve mostrar ao ser criada. Usado quando o estado vem de uma loja
+        externa (utils/marcacoes.py); sem ele, vale o último valor devolvido
+        pelo próprio componente.
     """
 
     naapi = {
@@ -1971,6 +2026,8 @@ def mostrar_lista_conselho(
 
         nome_comparacao = nome.upper()
 
+        nome_attr = escape(nome, {'"': "&quot;"})
+
         matricula = str(
             aluno["Matricula"]
         ).strip()
@@ -1979,36 +2036,36 @@ def mostrar_lista_conselho(
 
         faltas = aluno["Total_Faltas"]
 
-        media = aluno["Media_Geral"]
-
-        disciplinas_abaixo = aluno[
-            "Disciplinas_Abaixo_60"
-        ]
-
         # -----------------------------------------------------
-        # STATUS NAAPI / VULNERÁVEL
+        # NAAPI / VULNERÁVEL (caixas de seleção)
         # -----------------------------------------------------
 
-        status = []
+        marcado_naapi = "checked" if nome_comparacao in naapi else ""
+        marcado_vulneravel = (
+            "checked" if nome_comparacao in vulneraveis else ""
+        )
 
-        if nome_comparacao in naapi:
-            status.append(
-                '<span class="badge naapi">NAAPI</span>'
-            )
+        status_html = f"""
+        <label class="chk chk-rotulo-naapi">
+            <input
+                type="checkbox"
+                class="chk-naapi"
+                data-aluno="{nome_attr}"
+                {marcado_naapi}
+            >
+            <span>NAAPI</span>
+        </label>
 
-        if nome_comparacao in vulneraveis:
-            status.append(
-                '<span class="badge vulneravel">'
-                'Vulnerável'
-                '</span>'
-            )
-
-        if status:
-            status_html = "".join(status)
-        else:
-            status_html = (
-                '<span class="status-vazio">—</span>'
-            )
+        <label class="chk chk-rotulo-vulneravel">
+            <input
+                type="checkbox"
+                class="chk-vulneravel"
+                data-aluno="{nome_attr}"
+                {marcado_vulneravel}
+            >
+            <span>Vulnerável</span>
+        </label>
+        """
 
         # -----------------------------------------------------
         # FOTO
@@ -2076,10 +2133,6 @@ def mostrar_lista_conselho(
                         Matrícula: {matricula}
                     </div>
 
-                    <div class="info-aluno">
-                        Total de faltas: {faltas:g}
-                    </div>
-
                 </div>
 
             </div>
@@ -2103,6 +2156,9 @@ def mostrar_lista_conselho(
 
         notas_html = ""
 
+        # {disciplina: nota} do aluno, usado também na síntese
+        notas_do_aluno = {}
+
         aluno_notas = tabela_notas[
             tabela_notas["Matricula"].astype(str)
             == matricula
@@ -2121,6 +2177,8 @@ def mostrar_lista_conselho(
                 and disciplina in aluno_notas.index
             ):
                 nota = aluno_notas[disciplina]
+
+            notas_do_aluno[disciplina] = nota
 
             if pd.isna(nota):
 
@@ -2165,18 +2223,11 @@ def mostrar_lista_conselho(
         # SÍNTESE
         # -----------------------------------------------------
 
-        if media < 100:
-            media_texto = f"{media:.1f}%"
-        else:
-            media_texto = "100%"
-
-        if disciplinas_abaixo == 1:
-            disciplinas_texto = "1 disciplina abaixo de 60%"
-        else:
-            disciplinas_texto = (
-                f"{disciplinas_abaixo} disciplinas "
-                f"abaixo de 60%"
-            )
+        abaixo_40, de_40_a_60, sem_nota = metricas_sintese(
+            notas_do_aluno,
+            disciplinas,
+            maximo_pontos
+        )
 
         sintese = f"""
         <td class="sintese-col">
@@ -2196,15 +2247,22 @@ def mostrar_lista_conselho(
             <ul>
 
                 <li>
-                    Média: <strong>{media_texto}</strong>
+                    Disciplinas nota &lt; 40%:
+                    <strong>{abaixo_40}</strong>
                 </li>
 
                 <li>
-                    {disciplinas_texto}
+                    Disciplinas 40% &le; nota &lt; 60%:
+                    <strong>{de_40_a_60}</strong>
                 </li>
 
                 <li>
                     Faltas: <strong>{faltas:g}</strong>
+                </li>
+
+                <li>
+                    Disciplinas sem nota:
+                    <strong>{sem_nota}</strong>
                 </li>
 
             </ul>
@@ -2215,8 +2273,6 @@ def mostrar_lista_conselho(
         # -----------------------------------------------------
         # RELATO
         # -----------------------------------------------------
-
-        nome_attr = escape(nome, {'"': "&quot;"})
 
         relato = f"""
         <td class="relato-col">
@@ -2311,13 +2367,26 @@ def mostrar_lista_conselho(
             }}
 
             .disciplina-header {{
-                width: 4%;
+                /* sem largura fixa: as disciplinas dividem por igual o
+                   espaço que sobra (como era quando a classe não era
+                   aplicada) e a tabela nunca passa de 100% */
                 height: 135px;
                 writing-mode: vertical-rl;
                 transform: rotate(180deg);
                 text-align: center;
                 vertical-align: middle;
                 font-size: 11px;
+                padding: 7px;
+            }}
+
+            .naapi-header {{
+                width: 8%;
+                height: 135px;
+                writing-mode: vertical-rl;
+                transform: rotate(180deg);
+                text-align: center;
+                vertical-align: middle;
+                font-size: 15px;
                 padding: 7px;
             }}
 
@@ -2389,38 +2458,51 @@ def mostrar_lista_conselho(
             }}
 
             /* ==============================================
-               STATUS
+               NAAPI / VULNERÁVEL (caixas de seleção)
                ============================================== */
 
             .status-coluna {{
-                width: 7%;
-                text-align: center;
+                width: 8%;
+                text-align: left;
                 vertical-align: middle;
-                padding: 10px;
+                padding: 8px 6px;
+                background-color: white;
             }}
 
-            .badge {{
-                display: inline-block;
-                padding: 6px 9px;
-                border-radius: 7px;
+            .chk {{
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                margin: 6px 0;
                 font-size: 11px;
                 font-weight: 700;
-                margin: 3px;
+                white-space: nowrap;
+                cursor: pointer;
+                user-select: none;
             }}
 
-            .naapi {{
-                background-color: #E4D7FF;
+            .chk input {{
+                width: 16px;
+                height: 16px;
+                margin: 0;
+                flex: none;
+                cursor: pointer;
+            }}
+
+            .chk-rotulo-naapi {{
                 color: #56308A;
             }}
 
-            .vulneravel {{
-                background-color: #FFE3C2;
+            .chk-rotulo-vulneravel {{
                 color: #8A4B08;
             }}
 
-            .status-vazio {{
-                color: #999;
-                font-size: 18px;
+            input.chk-naapi {{
+                accent-color: #56308A;
+            }}
+
+            input.chk-vulneravel {{
+                accent-color: #D9822B;
             }}
 
             /* ==============================================
@@ -2480,7 +2562,7 @@ def mostrar_lista_conselho(
 
             .sintese-col li {{
                 margin-bottom: 5px;
-                font-size: 14px;
+                font-size: 13px;
                 line-height: 1.3;
             }}
 
@@ -2528,7 +2610,7 @@ def mostrar_lista_conselho(
                             Aluno
                         </th>
 
-                        <th class="status-header">
+                        <th class="naapi-header">
                             NAAPI /<br/>
                             Vulnerável
                         </th>
@@ -2568,24 +2650,34 @@ def mostrar_lista_conselho(
     # ALTURA
     # =========================================================
 
+    # Estimativa inicial: o componente mede a altura real da tabela e a
+    # substitui (as linhas passam de 250 px por causa da síntese)
     altura = max(
         500,
-        250 + len(alunos) * 180
+        250 + len(alunos) * 200
     )
 
-# O componente precisa do CSS e do corpo separados
+    # O componente precisa do CSS e do corpo separados
     css = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
     corpo = re.search(r"<body>(.*)</body>", html, re.S).group(1)
 
     chave = key or "relatos_conselho"
 
-    relatos = _tabela_conselho(
+    # O componente devolve {"relatos": ..., "naapi": ..., "vulneraveis": ...}
+    estado = _tabela_conselho(
         html=corpo,
         css=css,
         altura=altura,
-        valores=st.session_state.get(chave) or {},
+        valores=(
+            valores_iniciais
+            if valores_iniciais is not None
+            else estado_conselho(chave)
+        ),
         key=chave,
         default={},
     )
 
-    return relatos or {}
+    if not isinstance(estado, dict):
+        return {}
+
+    return estado.get("relatos") or {}

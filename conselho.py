@@ -3,6 +3,13 @@ import pandas as pd
 import os
 from utils.processando_notas import processar_arquivo
 from utils.componentes import *
+from utils.analise_componentes import processar_upload, tratar_clique_aluno
+from utils.analise_dados import (
+    ETAPA_DO_TIPO,
+    ROTULO_CURTO,
+    info_valor,
+    montar_historico,
+)
 import datetime
 
 st.set_page_config(layout="wide")
@@ -132,11 +139,9 @@ if any(arquivos_por_bimestre):
     with st.spinner("Processando..."):
         for bim, arquivos in zip(BIMESTRES, arquivos_por_bimestre):
             for arq in arquivos:
-                arquivo_df = pd.read_excel(arq)
-                notas, info_turma = processar_arquivo(
-                    arquivo_df,
-                    arq
-                )
+                # Cada clique no panorama causa um rerun; o cache evita
+                # reler e reprocessar o Excel a cada vez.
+                notas, info_turma = processar_upload(arq)
                 turmas.append({
                     "arq": arq,
                     "file_id": arq.file_id,
@@ -145,6 +150,37 @@ if any(arquivos_por_bimestre):
                     "notas": notas,
                     "info_turma": info_turma,
                 })
+
+def historico_da_turma(turma_atual, todas_as_turmas):
+    """
+    Reúne os arquivos da MESMA turma em todos os bimestres enviados e monta
+    o histórico usado no modal de evolução do aluno.
+    Retorna (historico, rotulos), como a página de análise de desempenho.
+    """
+    def identidade(t):
+        # Mesmos campos que validar_vigente exige que coincidam
+        return tuple(
+            info_valor(t["info_turma"], campo)
+            for campo in ("Nível", "Turma:", "Período Letivo:")
+        )
+
+    alvo = identidade(turma_atual)
+
+    # Um arquivo por bimestre (a lista já vem na ordem dos bimestres)
+    por_bimestre = {}
+    for t in todas_as_turmas:
+        if identidade(t) == alvo:
+            por_bimestre.setdefault(t["tipo"], t)
+
+    da_turma = list(por_bimestre.values())
+
+    rotulos = [ROTULO_CURTO[ETAPA_DO_TIPO[t["tipo"]]] for t in da_turma]
+    historico = montar_historico(
+        [(r, t["tipo"], t["notas"]) for r, t in zip(rotulos, da_turma)]
+    )
+
+    return historico, rotulos
+
 
 # =========================================================
 # VALIDAÇÃO: O ARQUIVO PERTENCE AO BIMESTRE DO BLOCO?
@@ -207,26 +243,21 @@ elif len(turmas) > 0:
                 unsafe_allow_html=True
             )
 
-        col5, col6 = st.columns(2)
-        key_naapi = f"naapi_{file_id}"
-        key_vulneraveis = f"vulneraveis_{file_id}"
+        # NAAPI / vulneráveis agora são caixas de seleção na tabela de
+        # detalhes da turma. O estado vem do componente da tabela e já está
+        # em st.session_state no início da execução, então é lido ANTES do
+        # panorama: assim "Alerta" vira "Atenção imediata" na mesma execução
+        # em que a caixa é marcada.
+        chave_conselho = f"conselho_{file_id}"
 
-        with col5:
-            st.multiselect(
-                "Alunos assistidos pelo NAAPI:",
-                notas['Nome do Aluno'].unique(),
-                key=key_naapi
-            )
+        estado = estado_conselho(chave_conselho)
+        naapi = estado["naapi"]
+        vulneraveis = estado["vulneraveis"]
 
-        with col6:
-            st.multiselect(
-                "Alunos vulneráveis:",
-                notas['Nome do Aluno'].unique(),
-                key=key_vulneraveis
-            )
-
-        naapi = st.session_state.get(key_naapi, [])
-        vulneraveis = st.session_state.get(key_vulneraveis, [])
+        st.caption(
+            "Marque NAAPI / Vulnerável nas caixas da coluna correspondente "
+            "da tabela de detalhes, mais abaixo."
+        )
 
         st.divider()
 
@@ -234,11 +265,31 @@ elif len(turmas) > 0:
         # PANORAMA
         # =========================================================
 
+        chave_clique = f"clique_{file_id}"
+
         alunos_classificados = mostrar_panorama_turma(
             notas,
             tipo,
             alunos_naapi=naapi,
-            alunos_vulneraveis=vulneraveis
+            alunos_vulneraveis=vulneraveis,
+            chave_clique=chave_clique
+        )
+
+        # O panorama só grava o clique em st.session_state[chave_clique];
+        # quem abre o modal é esta chamada.
+        historico, rotulos = historico_da_turma(t, turmas)
+
+        tratar_clique_aluno(
+            chave_clique=chave_clique,
+            alunos=alunos_classificados,
+            notas=notas,
+            info_turma=info_turma,
+            tipo=tipo,
+            naapi=naapi,
+            vulneraveis=vulneraveis,
+            modo="evolucao",
+            historico=historico,
+            rotulos=rotulos,
         )
 
         dados_conselho_pdf.append({
@@ -247,8 +298,8 @@ elif len(turmas) > 0:
             "info_turma": info_turma,
             "tipo": tipo,
             "alunos_classificados": alunos_classificados,
-            "naapi": key_naapi,
-            "vulneraveis": key_vulneraveis
+            "naapi": naapi,
+            "vulneraveis": vulneraveis
         })
 
         # =========================================================
@@ -262,7 +313,7 @@ elif len(turmas) > 0:
             vulneraveis=vulneraveis,
             fotos=st.session_state.get("fotos_dict", {}),
             tipo=tipo,
-            key=f"relatos_{file_id}"
+            key=chave_conselho
         )
 
         dados_conselho_pdf[-1]["relatos"] = relatos
@@ -285,8 +336,8 @@ elif len(turmas) > 0:
                     notas=turma["notas"],
                     alunos_classificados=turma["alunos_classificados"],
                     info_turma=turma["info_turma"],
-                    naapi=st.session_state.get(turma["naapi"], []),
-                    vulneraveis=st.session_state.get(turma["vulneraveis"], []),
+                    naapi=turma["naapi"],
+                    vulneraveis=turma["vulneraveis"],
                     tipo=turma["tipo"],
                     data=data,
                     responsavel=responsavel,

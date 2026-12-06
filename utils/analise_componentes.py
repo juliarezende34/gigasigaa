@@ -28,6 +28,7 @@ from utils.analise_dados import (
 )
 from utils.componentes import mostrar_panorama_turma, obter_foto_aluno
 from utils.processando_notas import processar_arquivo
+from utils import marcacoes
 
 
 # =============================================================================
@@ -217,6 +218,17 @@ def mostrar_comparativo_turmas(medias, abaixo):
 # MODAL DO ALUNO: MAPA DE EVOLUÇÃO
 # =============================================================================
 
+# =============================================================================
+# SUBSTITUIR em utils/analise_componentes.py as duas constantes
+# `_MODELO_EVOLUCAO` e `_GRAFICO` (ficam juntas, antes de `_formatar_delta`)
+# por estas duas abaixo. O resto do arquivo não muda.
+#
+# Também em `tratar_clique_aluno`, a altura do modo evolução deve ficar:
+#     altura = 650 + 44 * len(tabela)
+# (a legenda fica ao lado do gráfico e quase não aumenta a altura; se você
+#  já tinha trocado para 690, pode manter)
+# =============================================================================
+
 _MODELO_EVOLUCAO = """<!DOCTYPE html>
 <html>
 <head>
@@ -224,10 +236,11 @@ _MODELO_EVOLUCAO = """<!DOCTYPE html>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Arial, sans-serif; color: #263746; background: transparent; }
-  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
-  .card { border: 1px solid #E3E3E3; border-radius: 12px; padding: 12px 14px; background: #fff; }
-  .card .rotulo { font-size: 12px; color: #666; }
-  .card .valor { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 14px; }
+  .card { border: 1px solid #E3E3E3; border-radius: 12px; padding: 12px 14px; background: #fff; display: flex; flex-direction: column; }
+  .card .rotulo { font-size: 12px; color: #666; line-height: 1.25; }
+  .card .valor { font-size: 24px; font-weight: 700; margin-top: auto; padding-top: 4px; }
+  @media (max-width: 560px) { .cards { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .painel { border: 1px solid #E3E3E3; border-radius: 12px; padding: 16px 18px; background: #fff; margin-bottom: 14px; }
   .topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   .titulo { font-size: 16px; font-weight: 700; }
@@ -250,8 +263,16 @@ _MODELO_EVOLUCAO = """<!DOCTYPE html>
   .tend.melhora { color: #3E9B58; }
   .tend.queda { color: #C9921A; }
   .tend.estavel, .tend.vazio { color: #263746; }
-  #grafico { min-height: 230px; margin-top: 6px; }
-  #grafico .dica { color: #888; font-size: 13px; padding: 90px 0; text-align: center; }
+  .grafico-linha { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; margin-top: 6px; }
+  #grafico { flex: 1 1 380px; min-width: 0; min-height: 230px; }
+  .cor { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
+  .btn-voltar { display: none; border: 1px solid #CFCFCF; background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 700; color: #263746; cursor: pointer; }
+  .btn-voltar:hover { background: #F3F3F3; }
+  .legenda-disc { flex: 0 0 200px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 1.25; color: #444; padding-top: 4px; }
+  .legenda-disc .item { display: flex; align-items: flex-start; gap: 8px; }
+  .legenda-disc .item svg { flex: none; margin-top: 3px; }
+  .legenda-disc .item.apagado { opacity: .3; }
+  .legenda-disc .item.ref { margin-top: 6px; padding-top: 8px; border-top: 1px solid #EEE; color: #777; }
 </style>
 </head>
 <body>
@@ -273,50 +294,143 @@ __GRAFICO__
 <script>
   const DADOS = __DADOS__;
 
+  // Uma cor por disciplina, pela posição na tabela. A mesma cor vale na
+  // visão geral e na visão de uma disciplina. Passando de 12 disciplinas,
+  // as cores se repetem e o traço muda (contínuo, tracejado, pontilhado).
+  const PALETA = [
+    "#3B6EA8", "#E07B39", "#3E9B58", "#C9473D", "#8E6BB8", "#8C6D4F",
+    "#D77FB3", "#6B7280", "#B5A12B", "#2BA3B5", "#7A9E2E", "#C2527A"
+  ];
+  const TRACOS = ["", "7 4", "2 3"];
+  // O gráfico divide a linha com a legenda, então é desenhado na largura
+  // real do espaço disponível (640 se não for possível medir).
+  let W = 640;
+  const H = 250, M = { l: 40, r: 20, t: 18, b: 34 };
+  let atual = null;   // null = todas as disciplinas; número = índice da disciplina
+
+  function largura() {
+    const el = document.getElementById("grafico");
+    const w = el ? el.clientWidth : 0;
+    return w > 200 ? w : 640;
+  }
+
+  function cor(i) { return PALETA[i % PALETA.length]; }
+  function traco(i) { return TRACOS[Math.floor(i / PALETA.length) % TRACOS.length]; }
+
   function esc(t) {
     return String(t).replace(/[&<>"]/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
   }
 
-  function desenhar(i) {
-    const alvo = document.getElementById("grafico");
-    if (!alvo) return;
-
-    const linha = DADOS.linhas[i];
+  // Eixos, linhas de referência (40% e 60%) e rótulos dos períodos
+  function moldura() {
     const cols = DADOS.colunas;
-    const W = 640, H = 230, m = { l: 40, r: 20, t: 18, b: 34 };
-    const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const x = function (k) { return m.l + (cols.length === 1 ? iw / 2 : iw * k / (cols.length - 1)); };
-    const y = function (v) { return m.t + ih * (1 - v / 100); };
+    W = largura();
+    const iw = W - M.l - M.r, ih = H - M.t - M.b;
+    const x = function (k) { return M.l + (cols.length === 1 ? iw / 2 : iw * k / (cols.length - 1)); };
+    const y = function (v) { return M.t + ih * (1 - v / 100); };
 
     let s = "";
     [0, 40, 60, 100].forEach(function (v) {
       const ref = (v === 40 || v === 60);
-      s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y(v) + '" y2="' + y(v) +
+      s += '<line x1="' + M.l + '" x2="' + (W - M.r) + '" y1="' + y(v) + '" y2="' + y(v) +
            '" stroke="' + (ref ? "#E3B4B4" : "#E6E6E6") + '"' + (ref ? ' stroke-dasharray="4 4"' : "") + "/>" +
-           '<text x="' + (m.l - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="11" fill="#888">' + v + "</text>";
-    });
-
-    const pontos = linha.valores.map(function (v, k) { return v === null ? null : [x(k), y(v), v]; });
-    const seq = pontos.filter(function (p) { return p; }).map(function (p) { return p[0] + "," + p[1]; }).join(" ");
-    s += '<polyline points="' + seq + '" fill="none" stroke="#3B6EA8" stroke-width="2.5"/>';
-
-    pontos.forEach(function (p) {
-      if (!p) return;
-      s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4.5" fill="#3B6EA8"/>' +
-           '<text x="' + p[0] + '" y="' + (p[1] - 10) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#263746">' +
-           Math.round(p[2]) + "</text>";
+           '<text x="' + (M.l - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="11" fill="#888">' + v + "</text>";
     });
 
     cols.forEach(function (c, k) {
       s += '<text x="' + x(k) + '" y="' + (H - 10) + '" text-anchor="middle" font-size="12" fill="#555">' + esc(c) + "</text>";
     });
 
-    document.getElementById("graf-titulo").textContent = "Trajetória — " + linha.disciplina;
+    return { s: s, x: x, y: y };
+  }
+
+  // Uma série (linha + pontos). Com valores: mostra o número em cada ponto.
+  function desenharSerie(linha, i, f, comValores) {
+    const c = cor(i), d = traco(i);
+    const pontos = linha.valores.map(function (v, k) { return v === null ? null : [f.x(k), f.y(v), v]; });
+    const seq = pontos.filter(function (p) { return p; }).map(function (p) { return p[0] + "," + p[1]; }).join(" ");
+
+    let s = '<polyline points="' + seq + '" fill="none" stroke="' + c + '" stroke-width="' +
+            (comValores ? 2.5 : 2) + '" stroke-linejoin="round"' +
+            (d ? ' stroke-dasharray="' + d + '"' : "") + "/>";
+
+    pontos.forEach(function (p) {
+      if (!p) return;
+      s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="' + (comValores ? 4.5 : 3.5) + '" fill="' + c + '">' +
+           "<title>" + esc(linha.disciplina) + ": " + Math.round(p[2]) + "%</title></circle>";
+      if (comValores) {
+        s += '<text x="' + p[0] + '" y="' + (p[1] - 10) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#263746">' +
+             Math.round(p[2]) + "</text>";
+      }
+    });
+
+    return s;
+  }
+
+  function embrulhar(s) {
+    return '<svg viewBox="0 0 ' + W + " " + H + '" width="100%">' + s + "</svg>";
+  }
+
+  // Visão padrão: todas as disciplinas, uma série de cada cor
+  function desenharTodas() {
+    const alvo = document.getElementById("grafico");
+    if (!alvo) return;
+
+    const f = moldura();
+    let s = f.s;
+    DADOS.linhas.forEach(function (linha, i) { s += desenharSerie(linha, i, f, false); });
+
+    document.getElementById("graf-titulo").textContent = "Trajetória — todas as disciplinas";
+    document.getElementById("graf-sub").textContent =
+      "Percentual da nota máxima em cada período. Clique em uma disciplina na tabela para ver só a trajetória dela.";
+    atual = null;
+    document.getElementById("btn-voltar").style.display = "none";
+    destacarLegenda(null);
+    alvo.innerHTML = embrulhar(s);
+  }
+
+  // Visão de uma disciplina (mantém a cor que ela tem na visão geral)
+  function desenhar(i) {
+    const alvo = document.getElementById("grafico");
+    if (!alvo) return;
+
+    const linha = DADOS.linhas[i];
+    const f = moldura();
+
+    document.getElementById("graf-titulo").innerHTML =
+      '<span class="cor" style="background:' + cor(i) + '"></span>Trajetória — ' + esc(linha.disciplina);
     document.getElementById("graf-sub").textContent =
       "Percentual da nota máxima em cada período. Linhas tracejadas: 40% e 60%.";
-    alvo.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" width="100%">' + s + "</svg>";
+    atual = i;
+    document.getElementById("btn-voltar").style.display = "inline-block";
+    destacarLegenda(i);
+    alvo.innerHTML = embrulhar(f.s + desenharSerie(linha, i, f, true));
+  }
+
+  function montarLegenda() {
+    const itens = DADOS.linhas.map(function (linha, i) {
+      const d = traco(i);
+      return '<div class="item" data-i="' + i + '"><svg width="22" height="8" viewBox="0 0 22 8">' +
+             '<line x1="1" x2="21" y1="4" y2="4" stroke="' + cor(i) + '" stroke-width="3"' +
+             (d ? ' stroke-dasharray="' + d + '"' : "") + "/></svg><span>" + esc(linha.disciplina) + "</span></div>";
+    });
+
+    itens.push(
+      '<div class="item ref"><svg width="22" height="8" viewBox="0 0 22 8">' +
+      '<line x1="1" x2="21" y1="4" y2="4" stroke="#E3B4B4" stroke-width="2" stroke-dasharray="4 4"/></svg>' +
+      "<span>Referência: 40% e 60%</span></div>"
+    );
+
+    document.getElementById("graf-legenda").innerHTML = itens.join("");
+  }
+
+  // Com uma disciplina selecionada, as demais ficam apagadas na legenda
+  function destacarLegenda(i) {
+    document.querySelectorAll("#graf-legenda .item[data-i]").forEach(function (el) {
+      el.classList.toggle("apagado", i !== null && Number(el.dataset.i) !== i);
+    });
   }
 
   document.querySelectorAll("tr.linha").forEach(function (tr) {
@@ -326,6 +440,22 @@ __GRAFICO__
       desenhar(Number(tr.dataset.i));
     });
   });
+
+  // No modo "comparação" a página não tem o gráfico
+  if (document.getElementById("grafico")) {
+    document.getElementById("btn-voltar").addEventListener("click", function () {
+      document.querySelectorAll("tr.linha").forEach(function (x) { x.classList.remove("ativa"); });
+      desenharTodas();
+    });
+
+    montarLegenda();
+    desenharTodas();
+
+    // O modal pode mudar de largura depois de abrir: redesenha na nova largura
+    window.addEventListener("resize", function () {
+      if (atual === null) desenharTodas(); else desenhar(atual);
+    });
+  }
 </script>
 </body>
 </html>
@@ -333,9 +463,17 @@ __GRAFICO__
 
 _GRAFICO = """
 <div class="painel">
-  <div class="titulo" id="graf-titulo">Trajetória por disciplina</div>
-  <div class="sub" id="graf-sub">Clique em uma disciplina na tabela para ver a trajetória.</div>
-  <div id="grafico"><div class="dica">Nenhuma disciplina selecionada.</div></div>
+  <div class="topo">
+    <div>
+      <div class="titulo" id="graf-titulo">Trajetória por disciplina</div>
+      <div class="sub" id="graf-sub"></div>
+    </div>
+    <button type="button" class="btn-voltar" id="btn-voltar">← Todas as disciplinas</button>
+  </div>
+  <div class="grafico-linha">
+    <div id="grafico"></div>
+    <div class="legenda-disc" id="graf-legenda"></div>
+  </div>
 </div>
 """
 
@@ -483,18 +621,13 @@ def _linhas_para_html(tabela):
         for disciplina, linha in tabela.iterrows()
     ]
 
-
 def _cards_evolucao(resumo):
-    if resumo["total"]:
-        em_melhora = f"{resumo['em_melhora']} / {resumo['total']}"
-    else:
-        em_melhora = "—"
-
     return [
         ("Média inicial", _fmt1(resumo["media_inicial"])),
         ("Média atual", _fmt1(resumo["media_atual"])),
-        ("Disciplinas em melhora", em_melhora),
-        ("Disciplinas em atenção", str(resumo["em_atencao"])),
+        ("Disciplinas abaixo de 40%", str(resumo["abaixo_40"])),
+        ("Disciplinas de 40% a 59%", str(resumo["de_40_a_59"])),
+        ("Disciplinas com 60% ou mais", str(resumo["de_60_ou_mais"])),
     ]
 
 
@@ -582,6 +715,101 @@ def abrir_modal_aluno(aluno, info_turma, html, altura, naapi, vulneraveis):
 # BLOCO COMPLETO DE UMA TURMA
 # =============================================================================
 
+def tratar_clique_aluno(
+    chave_clique,
+    alunos,
+    notas,
+    info_turma,
+    tipo,
+    naapi,
+    vulneraveis,
+    modo="evolucao",
+    historico=None,
+    rotulos=None,
+    medias_todas=None,
+):
+    """
+    Abre o modal do aluno quando o panorama foi clicado.
+
+    O panorama (mostrar_panorama_turma com chave_clique) só GRAVA o clique em
+    st.session_state[chave_clique]. Esta função LÊ esse valor e abre o modal,
+    então deve ser chamada logo depois do panorama, em qualquer página.
+
+    alunos : DataFrame devolvido por mostrar_panorama_turma
+    modo   : "evolucao" (exige historico e rotulos) ou
+             "comparacao" (exige medias_todas)
+    """
+    clique = st.session_state.get(chave_clique)
+    chave_visto = f"{chave_clique}__visto"
+
+    if not clique or clique.get("n") == st.session_state.get(chave_visto):
+        return
+
+    # Marca como tratado: reruns seguintes não reabrem o modal
+    st.session_state[chave_visto] = clique.get("n")
+
+    matricula = normalizar_matricula(clique["valor"])
+    selecao = alunos[
+        alunos["Matricula"].map(normalizar_matricula) == matricula
+    ]
+
+    if selecao.empty:
+        return
+
+    aluno = selecao.iloc[0]
+
+    if modo == "evolucao":
+        tabela = serie_do_aluno(historico, matricula, rotulos)
+        html = html_evolucao(
+            rotulos,
+            _linhas_para_html(tabela),
+            _cards_evolucao(resumo_evolucao(tabela)),
+            modo="evolucao",
+        )
+        altura = 600 + 44 * len(tabela)
+    else:
+        percentuais = percentuais_periodo(notas, tipo)
+        do_aluno = (
+            percentuais[percentuais["Matricula"] == matricula]
+            .set_index("Disciplina")["Percentual"]
+        )
+        medias_turma = (
+            percentuais.groupby("Disciplina")["Percentual"].mean()
+        )
+        linhas = [
+            {
+                "disciplina": disciplina,
+                "valores": [
+                    _numero_ou_none(valor),
+                    _numero_ou_none(
+                        medias_turma.get(disciplina, float("nan"))
+                    ),
+                    _numero_ou_none(
+                        medias_todas.get(disciplina, float("nan"))
+                    ),
+                ],
+            }
+            for disciplina, valor in do_aluno.items()
+        ]
+        html = html_evolucao(
+            ["Aluno", "Turma", "Todas as turmas"],
+            linhas,
+            _cards_comparacao(
+                resumo_comparacao(do_aluno, medias_turma)
+            ),
+            modo="comparacao",
+        )
+        altura = 330 + 44 * len(linhas)
+
+    abrir_modal_aluno(
+        aluno,
+        info_turma,
+        html,
+        altura,
+        {str(n).strip().upper() for n in naapi},
+        {str(n).strip().upper() for n in vulneraveis},
+    )
+
 def bloco_turma(
     chave,
     notas,
@@ -591,6 +819,7 @@ def bloco_turma(
     historico=None,
     rotulos=None,
     medias_todas=None,
+    id_arquivo=None
 ):
     """
     Renderiza, para uma turma: cabeçalho, NAAPI/vulneráveis, panorama
@@ -628,23 +857,11 @@ def bloco_turma(
             unsafe_allow_html=True
         )
 
-    col5, col6 = st.columns(2)
-    key_naapi = f"naapi_{chave}"
-    key_vulneraveis = f"vulneraveis_{chave}"
-    nomes = notas["Nome do Aluno"].unique()
-
-    with col5:
-        st.multiselect(
-            "Alunos assistidos pelo NAAPI:", nomes, key=key_naapi
-        )
-
-    with col6:
-        st.multiselect(
-            "Alunos vulneráveis:", nomes, key=key_vulneraveis
-        )
-
-    naapi = st.session_state.get(key_naapi, [])
-    vulneraveis = st.session_state.get(key_vulneraveis, [])
+    naapi, vulneraveis = marcacoes.multiselects(
+        id_arquivo or chave,
+        chave,
+        notas["Nome do Aluno"].unique(),
+    )
 
     st.divider()
 
@@ -662,76 +879,12 @@ def bloco_turma(
         chave_clique=chave_clique,
     )
 
-    # ---------------------------------------------------------
-    # Clique em um aluno -> modal
-    # ---------------------------------------------------------
-
-    clique = st.session_state.get(chave_clique)
-    chave_visto = f"{chave_clique}__visto"
-
-    if clique and clique.get("n") != st.session_state.get(chave_visto):
-        # Marca como tratado: reruns seguintes não reabrem o modal
-        st.session_state[chave_visto] = clique.get("n")
-
-        matricula = normalizar_matricula(clique["valor"])
-        selecao = alunos[
-            alunos["Matricula"].map(normalizar_matricula) == matricula
-        ]
-
-        if not selecao.empty:
-            aluno = selecao.iloc[0]
-
-            if modo == "evolucao":
-                tabela = serie_do_aluno(historico, matricula, rotulos)
-                html = html_evolucao(
-                    rotulos,
-                    _linhas_para_html(tabela),
-                    _cards_evolucao(resumo_evolucao(tabela)),
-                    modo="evolucao",
-                )
-                altura = 600 + 44 * len(tabela)
-            else:
-                percentuais = percentuais_periodo(notas, tipo)
-                do_aluno = (
-                    percentuais[percentuais["Matricula"] == matricula]
-                    .set_index("Disciplina")["Percentual"]
-                )
-                medias_turma = (
-                    percentuais.groupby("Disciplina")["Percentual"].mean()
-                )
-                linhas = [
-                    {
-                        "disciplina": disciplina,
-                        "valores": [
-                            _numero_ou_none(valor),
-                            _numero_ou_none(
-                                medias_turma.get(disciplina, float("nan"))
-                            ),
-                            _numero_ou_none(
-                                medias_todas.get(disciplina, float("nan"))
-                            ),
-                        ],
-                    }
-                    for disciplina, valor in do_aluno.items()
-                ]
-                html = html_evolucao(
-                    ["Aluno", "Turma", "Todas as turmas"],
-                    linhas,
-                    _cards_comparacao(
-                        resumo_comparacao(do_aluno, medias_turma)
-                    ),
-                    modo="comparacao",
-                )
-                altura = 330 + 44 * len(linhas)
-
-            abrir_modal_aluno(
-                aluno,
-                info_turma,
-                html,
-                altura,
-                {str(n).strip().upper() for n in naapi},
-                {str(n).strip().upper() for n in vulneraveis},
-            )
+    tratar_clique_aluno(
+        chave_clique, alunos, notas, info_turma, tipo,
+        naapi, vulneraveis,
+        modo=modo, historico=historico, rotulos=rotulos,
+        medias_todas=medias_todas,
+    )
 
     # ---------------------------------------------------------
     # Quadro geral por disciplina

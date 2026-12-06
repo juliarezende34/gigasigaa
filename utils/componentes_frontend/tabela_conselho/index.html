@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <style>
+  html, body { overflow: hidden; }
   body { margin: 0; background: transparent; }
 </style>
 <style id="css-dinamico"></style>
@@ -11,61 +12,136 @@
 <div id="raiz"></div>
 
 <script>
-  // Protocolo mínimo de componente Streamlit (v1), sem build/npm.
+  // Componente Streamlit (v1) da tabela do conselho de classe.
+  // Mostra o HTML recebido do Python e devolve:
+  //   {
+  //     relatos:     { "NOME DO ALUNO": "texto digitado", ... },
+  //     naapi:       [ "NOME", ... ],   // caixas NAAPI marcadas
+  //     vulneraveis: [ "NOME", ... ]    // caixas Vulnerável marcadas
+  //   }
+  // Elementos reconhecidos (todos com data-aluno = nome do aluno):
+  //   textarea.campo-relato, input.chk-naapi, input.chk-vulneravel
   function enviar(tipo, dados) {
     window.parent.postMessage(
       Object.assign({ isStreamlitMessage: true, type: tipo }, dados), "*"
     );
   }
 
-  let estado = {};        // {nome_do_aluno: texto}
-  let htmlAtual = null;   // evita reconstruir o DOM (e perder o foco) sem necessidade
+  const raiz = document.getElementById("raiz");
+  let htmlAtual = null;
+  let ultimoEnviado = null;
   let temporizador = null;
 
-  function enviarValor() {
-    enviar("streamlit:setComponentValue", { value: estado, dataType: "json" });
-  }
+  function lerEstado() {
+    const estado = { relatos: {}, naapi: [], vulneraveis: [] };
 
-  function agendarEnvio() {
-    clearTimeout(temporizador);
-    temporizador = setTimeout(enviarValor, 300);
-  }
-
-  function aplicarRender(args) {
-    // Valores vindos do Python só preenchem o que o navegador ainda não conhece
-    const iniciais = args.valores || {};
-    Object.keys(iniciais).forEach(function (k) {
-      if (!(k in estado)) estado[k] = iniciais[k];
+    raiz.querySelectorAll("textarea.campo-relato").forEach(function (t) {
+      estado.relatos[t.dataset.aluno] = t.value;
+    });
+    raiz.querySelectorAll("input.chk-naapi").forEach(function (c) {
+      if (c.checked) estado.naapi.push(c.dataset.aluno);
+    });
+    raiz.querySelectorAll("input.chk-vulneravel").forEach(function (c) {
+      if (c.checked) estado.vulneraveis.push(c.dataset.aluno);
     });
 
-    if (args.html !== htmlAtual) {
-      htmlAtual = args.html;
-      document.getElementById("css-dinamico").textContent = args.css || "";
-      document.getElementById("raiz").innerHTML = args.html;
+    return estado;
+  }
 
-      document.querySelectorAll("textarea[data-aluno]").forEach(function (ta) {
-        const nome = ta.dataset.aluno;
-        if (nome in estado) ta.value = estado[nome];
+  function restaurar(estado) {
+    estado = estado || {};
+    const relatos = estado.relatos || {};
 
-        ta.addEventListener("input", function () {
-          estado[nome] = ta.value;
-          agendarEnvio();
-        });
-        // ao sair do campo envia na hora (ex.: clicar em "Gerar PDF")
-        ta.addEventListener("blur", function () {
-          clearTimeout(temporizador);
-          enviarValor();
-        });
+    raiz.querySelectorAll("textarea.campo-relato").forEach(function (t) {
+      const valor = relatos[t.dataset.aluno];
+      if (typeof valor === "string") t.value = valor;
+    });
+
+    if (Array.isArray(estado.naapi)) {
+      const marcados = new Set(estado.naapi);
+      raiz.querySelectorAll("input.chk-naapi").forEach(function (c) {
+        c.checked = marcados.has(c.dataset.aluno);
       });
     }
 
-    enviar("streamlit:setFrameHeight", { height: args.altura || 600 });
+    if (Array.isArray(estado.vulneraveis)) {
+      const marcados = new Set(estado.vulneraveis);
+      raiz.querySelectorAll("input.chk-vulneravel").forEach(function (c) {
+        c.checked = marcados.has(c.dataset.aluno);
+      });
+    }
   }
 
+  // Só envia quando algo mudou desde o último envio
+  function enviarEstado() {
+    const estado = lerEstado();
+    const texto = JSON.stringify(estado);
+
+    if (texto === ultimoEnviado) return;
+
+    ultimoEnviado = texto;
+    enviar("streamlit:setComponentValue", { value: estado, dataType: "json" });
+  }
+
+  // A altura do quadro é medida na própria tabela, porque o tamanho das
+  // linhas depende do conteúdo (síntese, nomes longos, fotos). O valor
+  // calculado pelo Python (args.altura) é só o ponto de partida.
+  let alturaPadrao = 300;
+  let alturaEnviada = null;
+
+  function ajustarAltura() {
+    const medida = Math.ceil(raiz.getBoundingClientRect().height);
+    const altura = medida > 0 ? medida + 4 : alturaPadrao;
+
+    if (altura === alturaEnviada) return;
+
+    alturaEnviada = altura;
+    enviar("streamlit:setFrameHeight", { height: altura });
+  }
+
+  // Reajusta quando o conteúdo muda de tamanho (fotos carregando, texto
+  // reflowando, janela redimensionada)
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(ajustarAltura).observe(raiz);
+  }
+
+  // Delegação de eventos: continua valendo quando o HTML é refeito
+  raiz.addEventListener("input", function (e) {
+    if (!e.target.classList.contains("campo-relato")) return;
+
+    // Digitando: envia depois de uma pausa, sem recarregar a cada letra
+    clearTimeout(temporizador);
+    temporizador = setTimeout(enviarEstado, 800);
+  });
+
+  // Caixa marcada/desmarcada ou campo de texto que perdeu o foco: envia já
+  raiz.addEventListener("change", function () {
+    clearTimeout(temporizador);
+    enviarEstado();
+  });
+
   window.addEventListener("message", function (event) {
-    if (event.data && event.data.type === "streamlit:render") {
-      aplicarRender(event.data.args || {});
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    const args = event.data.args || {};
+
+    if (args.html !== htmlAtual) {
+      // Primeira vez: usa o que o Python guardou. Depois: o que está na
+      // tela agora (é sempre o mais recente), para não perder texto
+      // digitado nem caixas marcadas quando a tabela é refeita.
+      const anterior = htmlAtual === null ? (args.valores || {}) : lerEstado();
+
+      htmlAtual = args.html;
+      document.getElementById("css-dinamico").textContent = args.css || "";
+      raiz.innerHTML = args.html;
+      restaurar(anterior);
+
+      if (ultimoEnviado === null) {
+        ultimoEnviado = JSON.stringify(lerEstado());
+      }
     }
+
+    alturaPadrao = args.altura || 300;
+    ajustarAltura();
   });
 
   enviar("streamlit:componentReady", { apiVersion: 1 });

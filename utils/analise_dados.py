@@ -464,10 +464,12 @@ def resumo_evolucao(tabela):
 
     - media_inicial / media_atual: média do primeiro e do último período
       em que o aluno tem notas;
-    - em_melhora: disciplinas com tendência >= LIMIAR_TENDENCIA;
-    - em_atencao: disciplinas com tendência <= -LIMIAR_TENDENCIA ou
-      percentual atual abaixo de PERCENTUAL_CRITICO;
-    - total: disciplinas com pelo menos dois períodos (base da tendência).
+    - abaixo_40 / de_40_a_59 / de_60_ou_mais: quantas disciplinas estão em
+      cada faixa de aproveitamento no período atual (o mesmo período da
+      média atual): < 40%, de 40% a 59,9% e 60% ou mais, as mesmas faixas
+      do quadro geral da turma;
+    - em_melhora, em_atencao, total: não aparecem mais nos cards, mas foram
+      mantidos caso outra parte do código ainda use. Podem ser removidos.
     """
     colunas_com_nota = [
         c for c in tabela.columns if tabela[c].notna().any()
@@ -476,6 +478,7 @@ def resumo_evolucao(tabela):
     if not colunas_com_nota:
         return {
             "media_inicial": None, "media_atual": None,
+            "abaixo_40": 0, "de_40_a_59": 0, "de_60_ou_mais": 0,
             "em_melhora": 0, "em_atencao": 0, "total": 0,
         }
 
@@ -503,14 +506,22 @@ def resumo_evolucao(tabela):
         ):
             em_atencao += 1
 
+    # Disciplinas por faixa no período atual
+    faixas = [
+        indice_faixa(v)
+        for v in tabela[colunas_com_nota[-1]].dropna()
+    ]
+
     return {
         "media_inicial": _media_coluna(tabela, colunas_com_nota[0]),
         "media_atual": _media_coluna(tabela, colunas_com_nota[-1]),
+        "abaixo_40": faixas.count(0),
+        "de_40_a_59": faixas.count(1),
+        "de_60_ou_mais": faixas.count(2),
         "em_melhora": em_melhora,
         "em_atencao": em_atencao,
         "total": total,
     }
-
 
 def resumo_comparacao(valores_aluno, medias_turma):
     """
